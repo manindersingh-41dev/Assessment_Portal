@@ -382,6 +382,7 @@ const AssessmentAttemptPage = () => {
   const [isMobileKeyboardOpen, setIsMobileKeyboardOpen] = useState(false);
   const [visualViewportHeight, setVisualViewportHeight] = useState(0);
   const [startingAttempt, setStartingAttempt] = useState(false);
+  const [leavingAttempt, setLeavingAttempt] = useState(false);
   const [startError, setStartError] = useState('');
   const [cheatingFlagSyncStatus, setCheatingFlagSyncStatus] = useState('');
   const [resultsHeightPercent, setResultsHeightPercent] = useState(36);
@@ -1950,9 +1951,16 @@ const AssessmentAttemptPage = () => {
   };
 
   const exitAttempt = async () => {
+    if (leavingAttempt) return;
     intentionalExitRef.current = true;
+    setLeavingAttempt(true);
     setShowExitConfirm(false);
-    await flushDrafts();
+    // Code is also kept on this device, so leaving never waits long for the
+    // server: at most 3 seconds. A locked attempt skips it (the server refuses
+    // drafts from a locked attempt anyway).
+    if (!assignment?.is_flagged_cheating) {
+      await Promise.race([flushDrafts(), new Promise((resolve) => { window.setTimeout(resolve, 3_000); })]);
+    }
     try {
       const tauriWindow = getTauriWindow();
       if (tauriWindow && await tauriWindow.isFullscreen()) {
@@ -1966,6 +1974,7 @@ const AssessmentAttemptPage = () => {
     // Saving can take a few seconds. If the student has already moved to
     // another page meanwhile, do not pull them back.
     if (!isMountedRef.current) return;
+    setLeavingAttempt(false);
     if (assessment) navigate(`/student/assessments/${assessment.id}`);
     else navigate('/student/assessments');
   };
@@ -2073,7 +2082,7 @@ const AssessmentAttemptPage = () => {
               </section>
 
               <footer className="flex flex-col-reverse gap-3 border-t border-slate-800 bg-slate-950 p-6 sm:flex-row sm:items-center">
-                <Button variant="ghostDark" onClick={exitAttempt} disabled={startingAttempt}>Back to Details</Button>
+                <Button variant="ghostDark" onClick={exitAttempt} disabled={startingAttempt} loading={leavingAttempt}>Back to Details</Button>
                 <div className="flex flex-col items-stretch gap-2 sm:ml-auto sm:items-end">
                   <Button size="lg" onClick={startAssessmentInFullscreen} loading={startingAttempt} disabled={startingAttempt || isExtensionBlocked}>
                     Start in Fullscreen
@@ -2137,7 +2146,7 @@ const AssessmentAttemptPage = () => {
             <h2 id="fullscreen-required-title" className="text-xl font-bold text-white">Fullscreen Required</h2>
             <p className="text-sm leading-6 text-slate-300">Return to fullscreen to continue coding, or leave the attempt.</p>
             <div className="flex flex-wrap justify-center gap-3">
-              <Button variant="secondary" onClick={exitAttempt}>Leave attempt</Button>
+              <Button variant="secondary" onClick={exitAttempt} loading={leavingAttempt}>Leave attempt</Button>
               <Button onClick={enterFullscreen}>Return to fullscreen</Button>
             </div>
           </div>
@@ -2166,7 +2175,7 @@ const AssessmentAttemptPage = () => {
             {cheatingFlagSyncStatus === 'failed' && (
               <p className="text-xs text-amber-200">The flag could not be saved to the server. Contact faculty before leaving this screen.</p>
             )}
-            <Button variant="secondary" onClick={exitAttempt}>Leave Assessment</Button>
+            <Button variant="secondary" onClick={exitAttempt} loading={leavingAttempt}>Leave Assessment</Button>
           </div>
         </div>
       )}
@@ -2476,7 +2485,7 @@ const AssessmentAttemptPage = () => {
         footer={(
           <>
             <Button variant="outline" onClick={() => setShowExitConfirm(false)}>Stay Here</Button>
-            <Button variant="danger" onClick={exitAttempt}>Leave Assessment</Button>
+            <Button variant="danger" onClick={exitAttempt} loading={leavingAttempt}>Leave Assessment</Button>
           </>
         )}
       >
