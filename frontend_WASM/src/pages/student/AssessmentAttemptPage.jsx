@@ -40,9 +40,6 @@ const CHARACTERS_PER_WORD = 5;
 // Rule breaks 1 and 2 are warnings; the 3rd rule break locks the coding window.
 const MAX_INTEGRITY_WARNINGS = 2;
 const EXIT_EVENT_SUPPRESSION_MS = 3_000;
-// Split screen: the browser window is much smaller than the screen it is on.
-const SPLIT_SCREEN_MIN_RATIO = 0.85;
-const SPLIT_SCREEN_CHECK_MS = 1_500;
 const SCREENSHOT_COOLDOWN_MS = 2_000;
 const INTEGRITY_REPORT_RETRY_DELAYS_MS = [1_000, 2_000];
 // These events count even outside fullscreen (leaving fullscreen itself is allowed).
@@ -54,14 +51,6 @@ const EVENTS_COUNTED_OUTSIDE_FULLSCREEN = new Set([
   'screenshot',
   'extension',
 ]);
-
-const isWindowSplitOrShrunk = () => {
-  const availableWidth = window.screen?.availWidth || 0;
-  const availableHeight = window.screen?.availHeight || 0;
-  if (!availableWidth || !availableHeight) return false;
-  return window.outerWidth < availableWidth * SPLIT_SCREEN_MIN_RATIO
-    || window.outerHeight < availableHeight * SPLIT_SCREEN_MIN_RATIO;
-};
 
 // A stable UUID for a text key, so the same rule break (for example one
 // extension) reported again after a reload is not counted twice by the server.
@@ -371,7 +360,12 @@ const AssessmentAttemptPage = () => {
   // Shield: the question is hidden whenever the window is not in front.
   const [windowInFront, setWindowInFront] = useState(true);
   const pageUnloadingRef = useRef(false);
-  const splitScreenActiveRef = useRef(false);
+  // False once the student has left this page (used to skip late navigation).
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => { isMountedRef.current = false; };
+  }, []);
   const lastScreenshotAtRef = useRef(0);
   const reportedExtensionKeysRef = useRef(new Set());
   const draftRevisionsRef = useRef(new Map());
@@ -379,7 +373,6 @@ const AssessmentAttemptPage = () => {
   const lastObservedFullscreenRef = useRef(null);
   const reportPageIntegrityEventRef = useRef(null);
   const reportExtensionRef = useRef(null);
-  const [isSplitScreen, setIsSplitScreen] = useState(false);
   const intentionalExitRef = useRef(false);
   const exitEventSuppressedAtRef = useRef(0);
   const pendingWindowBlurTimerRef = useRef(null);
@@ -816,7 +809,9 @@ const AssessmentAttemptPage = () => {
       setShowIntegrityWarning(false);
       lastObservedFullscreenRef.current = null;
       intentionalExitRef.current = false;
-      exitEventSuppressedAtRef.current = 0;
+      // Opening the coding window moves focus around (page load, fullscreen
+      // prompt); that settling time is never a rule break.
+      exitEventSuppressedAtRef.current = Date.now();
       highSpeedStartedAtRef.current = null;
       lastHighSpeedObservationAtRef.current = null;
       autoSubmitTriggeredRef.current = false;
@@ -1129,7 +1124,9 @@ const AssessmentAttemptPage = () => {
       if (next === 0 && !autoSubmitTriggeredRef.current && !questionSubmitLocksRef.current.size && !submitLockRef.current) {
         autoSubmitTriggeredRef.current = true;
         if (assessment?.is_timed === false) {
-          void flushDrafts().finally(() => navigate('/student/dashboard', { replace: true }));
+          void flushDrafts().finally(() => {
+            if (isMountedRef.current) navigate('/student/dashboard', { replace: true });
+          });
         } else {
           performFinalSubmit(true);
         }
@@ -1267,8 +1264,12 @@ const AssessmentAttemptPage = () => {
       setIsFullscreen(fullscreen);
       const previousFullscreen = lastObservedFullscreenRef.current;
       lastObservedFullscreenRef.current = fullscreen;
-      if (previousFullscreen === true && !fullscreen) {
+      // Entering or leaving fullscreen (Esc) briefly moves focus; both are
+      // allowed, so ignore focus changes for a few seconds after either.
+      if (previousFullscreen !== fullscreen) {
         exitEventSuppressedAtRef.current = Date.now();
+      }
+      if (previousFullscreen === true && !fullscreen) {
         codeInsertionSamplesRef.current = [];
         highSpeedStartedAtRef.current = null;
         lastHighSpeedObservationAtRef.current = null;
@@ -1316,7 +1317,9 @@ const AssessmentAttemptPage = () => {
       }
       pendingWindowBlurTimerRef.current = window.setTimeout(async () => {
         pendingWindowBlurTimerRef.current = null;
-        if (document.visibilityState !== 'hidden' && !pageUnloadingRef.current) {
+        // Only a real switch counts: if focus has already come back (a brief
+        // blur while fullscreen changes), it is not a rule break.
+        if (document.visibilityState !== 'hidden' && !pageUnloadingRef.current && !document.hasFocus()) {
           await syncFullscreen();
           reportPageIntegrityEventRef.current?.('window_blur');
         }
@@ -1489,38 +1492,11 @@ const AssessmentAttemptPage = () => {
     };
   }, [addNotification, assignment?.id, assignment?.is_flagged_cheating, assignment?.status, finalized]);
 
-  // Split screen is not allowed: a window much smaller than its screen counts
-  // once per episode (it counts again only after the window is restored).
-  useEffect(() => {
-    if (assignment?.status !== 'started' || finalized || getTauriWindow()) {
-      setIsSplitScreen(false);
-      return undefined;
-    }
-    let resizeDebounce = null;
-    const checkWindowSize = () => {
-      if (pageUnloadingRef.current || document.visibilityState === 'hidden') return;
-      const split = isWindowSplitOrShrunk();
-      setIsSplitScreen(split);
-      if (split && !splitScreenActiveRef.current) {
-        splitScreenActiveRef.current = true;
-        reportPageIntegrityEventRef.current?.('split_screen');
-      } else if (!split) {
-        splitScreenActiveRef.current = false;
-      }
-    };
-    const onResize = () => {
-      if (resizeDebounce !== null) window.clearTimeout(resizeDebounce);
-      resizeDebounce = window.setTimeout(checkWindowSize, 800);
-    };
-    window.addEventListener('resize', onResize);
-    const interval = window.setInterval(checkWindowSize, SPLIT_SCREEN_CHECK_MS);
-    checkWindowSize();
-    return () => {
-      window.removeEventListener('resize', onResize);
-      window.clearInterval(interval);
-      if (resizeDebounce !== null) window.clearTimeout(resizeDebounce);
-    };
-  }, [assignment?.status, finalized]);
+  // Split screen: coding only works in fullscreen (which cannot be split), and
+  // outside fullscreen the whole exam is covered by the "Return to fullscreen"
+  // screen. Clicking into another window or app is a warning (window_blur).
+  // Window size is not checked: browsers such as Brave report fake screen
+  // sizes, which made maximized windows look split.
 
   // Shield: hide the question whenever this window is not the one in front.
   useEffect(() => {
@@ -1987,6 +1963,9 @@ const AssessmentAttemptPage = () => {
     } catch {
       // Leave the attempt even if the platform rejects the fullscreen change.
     }
+    // Saving can take a few seconds. If the student has already moved to
+    // another page meanwhile, do not pull them back.
+    if (!isMountedRef.current) return;
     if (assessment) navigate(`/student/assessments/${assessment.id}`);
     else navigate('/student/assessments');
   };
@@ -2073,7 +2052,7 @@ const AssessmentAttemptPage = () => {
                 <div className="text-base text-slate-300">
                   <p className="text-sm font-semibold text-slate-400">Each of these gives a warning</p>
                   <ul className="mt-2 grid gap-x-6 gap-y-2 sm:grid-cols-2">
-                    {['Leaving the tab or window', 'Split screen or a smaller window', 'Viewing page source (Ctrl+U)', 'Screenshot keys', 'Typing over 85 words a minute', 'Browser extensions'].map((rule) => (
+                    {['Leaving the tab or window', 'Split screen (clicking the other side)', 'Viewing page source (Ctrl+U)', 'Screenshot keys', 'Typing over 85 words a minute', 'Browser extensions'].map((rule) => (
                       <li key={rule} className="flex items-start gap-2">
                         <AlertTriangle size={16} className="mt-1 shrink-0 text-amber-300" aria-hidden="true" />
                         <span>{rule}</span>
@@ -2157,11 +2136,6 @@ const AssessmentAttemptPage = () => {
           <div className="max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6 text-center shadow-2xl">
             <h2 id="fullscreen-required-title" className="text-xl font-bold text-white">Fullscreen Required</h2>
             <p className="text-sm leading-6 text-slate-300">Return to fullscreen to continue coding, or leave the attempt.</p>
-            {isSplitScreen && (
-              <p className="text-sm font-semibold leading-6 text-amber-200" role="alert">
-                Your browser window is split or smaller than the screen. Split screen is not allowed: maximize the window.
-              </p>
-            )}
             <div className="flex flex-wrap justify-center gap-3">
               <Button variant="secondary" onClick={exitAttempt}>Leave attempt</Button>
               <Button onClick={enterFullscreen}>Return to fullscreen</Button>
