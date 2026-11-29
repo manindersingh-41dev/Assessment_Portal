@@ -7,7 +7,7 @@ Business logic for submissions, scoring, and result generation.
 import logging
 from datetime import timedelta
 from typing import Dict, List, Optional
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Case, F, TextField, Value, When
 from django.utils import timezone
 
@@ -47,9 +47,12 @@ class SubmissionService:
             queryset = queryset.filter(question_id__in=question_ids)
 
         latest_by_question = {}
-        for submission in queryset.order_by(
-            "question_id", "-created_at", "-id"
-        ).distinct("question_id"):
+        ordered = queryset.order_by("question_id", "-created_at", "-id")
+        # DISTINCT ON is PostgreSQL-only; elsewhere (e.g. local SQLite) the first
+        # row per question in this ordering is still the latest one.
+        if connection.vendor == "postgresql":
+            ordered = ordered.distinct("question_id")
+        for submission in ordered:
             latest_by_question.setdefault(submission.question_id, submission)
         return latest_by_question
 
@@ -77,6 +80,10 @@ class SubmissionService:
         # Code may only be submitted while the student is actively working.
         if assignment.status != AssessmentAssignment.Status.STARTED:
             return False, f"Cannot submit - assignment status is {assignment.status}"
+
+        # A coding lock is enforced here, not only in the browser.
+        if assignment.is_flagged_cheating:
+            return False, "This coding window is locked for faculty review"
 
         # Check the schedule, per-assignment deadline, and attempt duration.
         now = timezone.now()

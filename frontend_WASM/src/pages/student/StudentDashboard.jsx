@@ -1,17 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, BarChart3, CalendarClock, CheckCircle2, Clock3, ClipboardList, RefreshCw } from 'lucide-react';
+import { ArrowRight, BarChart3, CalendarClock, CheckCircle2, Clock3, ClipboardList, PlayCircle, RefreshCw } from 'lucide-react';
 import { Button } from '../../components/Button';
-import { Alert, Badge, Card, CardDescription, CardTitle } from '../../components/Common';
+import { Badge, Card, CardDescription, CardTitle, EmptyState, ErrorState, PageHeader } from '../../components/Common';
+import { LoadingSpinner } from '../../components/LoadingSpinner';
 import { useNotificationStore } from '../../store/notificationStore';
 import { useAuthStore } from '../../store/authStore';
 import api from '../../api/client';
 import { config } from '../../constants/config';
-import { formatIndiaDateTime, parseIndiaDateTime } from '../../utils/indiaDateTime.js';
+import { attemptDeadline, formatIndiaDateTime, parseIndiaDateTime } from '../../utils/indiaDateTime.js';
 
 const endpoints = config.api.endpoints;
 const tabs = [
-  { key: 'all', label: 'All assessments', path: '/student/assessments' },
+  { key: 'all', label: 'All', path: '/student/assessments' },
   { key: 'active', label: 'Active', path: '/student/assessments/active' },
   { key: 'upcoming', label: 'Upcoming', path: '/student/assessments/upcoming' },
   { key: 'completed', label: 'Completed', path: '/student/assessments/completed' },
@@ -28,10 +29,9 @@ const assessmentCategory = (assessment, now) => {
   if (['submitted', 'graded', 'expired'].includes(assignmentStatus)) return 'completed';
   const start = parseIndiaDateTime(assessment.start_time);
   if (Number.isFinite(start) && now < start) return 'upcoming';
-  const deadlines = [assessment.end_time, assessment.assignment?.due_at]
-    .map(parseIndiaDateTime)
-    .filter(Number.isFinite);
-  if (deadlines.length && now > Math.min(...deadlines)) return 'completed';
+  // Same closing rule as the exam screen, including a timed attempt whose
+  // time limit has run out.
+  if (now > attemptDeadline(assessment, assessment.assignment)) return 'completed';
   return 'active';
 };
 
@@ -39,46 +39,75 @@ const dateLabel = (value) => {
   return formatIndiaDateTime(value);
 };
 
-const statusVariant = (category) => ({ active: 'success', upcoming: 'info', completed: 'neutral' }[category] || 'neutral');
+// One status vocabulary for students, shared with the assessment details page:
+// Upcoming = info, Not Started = primary, In Progress = warning,
+// Completed = success, Closed (missed) = danger. Grey is never a status.
+const cardStatus = (assessment, category) => {
+  const assignmentStatus = assessment.assignment?.status;
+  if (category === 'upcoming') return { label: 'Upcoming', variant: 'info' };
+  if (category === 'active') {
+    return assignmentStatus === 'started'
+      ? { label: 'In Progress', variant: 'warning' }
+      : { label: 'Not Started', variant: 'primary' };
+  }
+  if (['submitted', 'graded'].includes(assignmentStatus)) return { label: 'Completed', variant: 'success' };
+  return { label: 'Closed', variant: 'danger' };
+};
+
+// Result statuses keep the same colours as on the My Results page.
+const resultVariant = (status) => ({
+  evaluated: 'success',
+  processing: 'warning',
+  incomplete: 'primary',
+  evaluation_failed: 'danger',
+}[status] || 'primary');
+
+const emptyCopy = {
+  active: { title: 'No active assessments right now', description: 'Assessments appear here when their start time arrives.' },
+  upcoming: { title: 'No upcoming assessments', description: 'New assessments from your faculty will show up here.' },
+  completed: { title: 'No completed assessments yet', description: 'Assessments you submit or that have closed appear here.' },
+};
+
+const emptyIcons = { active: PlayCircle, upcoming: CalendarClock, completed: CheckCircle2 };
+
+const DetailRow =({ icon: Icon, label, children }) => (
+  <div className="flex items-start justify-between gap-3">
+    <dt className="inline-flex shrink-0 items-center gap-2 text-slate-600 dark:text-slate-300">
+      <Icon className="h-4 w-4" aria-hidden="true" />{label}
+    </dt>
+    <dd className="min-w-0 text-right font-semibold tabular-nums text-slate-900 dark:text-white">{children}</dd>
+  </div>
+);
 
 const AssessmentCard = ({ assessment, category, onOpen }) => {
   const actionText = category === 'active'
     ? assessment.assignment?.status === 'started' ? 'Continue assessment' : 'Start assessment'
-    : category === 'upcoming' ? 'View details' : 'Review details';
+    : 'View details';
+  const status = cardStatus(assessment, category);
 
   return (
-    <Card className="flex h-full flex-col transition-shadow hover:shadow-md">
+    <Card as="article" className="flex h-full min-w-0 flex-col">
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <CardTitle className="truncate text-base">{assessment.title}</CardTitle>
-          <CardDescription className="mt-2 line-clamp-2 min-h-10">
-            {assessment.description || 'No description provided.'}
-          </CardDescription>
-        </div>
-        <Badge variant={statusVariant(category)} className="capitalize">{category}</Badge>
+        <CardTitle as="h3" className="min-w-0 truncate text-base" title={assessment.title}>{assessment.title}</CardTitle>
+        <Badge variant={status.variant} className="shrink-0">{status.label}</Badge>
       </div>
-      <div className="my-5 space-y-3 border-y border-slate-100 py-4 text-sm dark:border-slate-800">
-        <div className="flex items-center justify-between gap-3 text-slate-600 dark:text-slate-300">
-          <span className="inline-flex items-center gap-2"><ClipboardList size={15} />Questions</span>
-          <span className="font-semibold text-slate-900 dark:text-white">
-            {assessment.question_count ?? assessment.assessment_questions?.length ?? 0}
-          </span>
-        </div>
-        <div className="flex items-center justify-between gap-3 text-slate-600 dark:text-slate-300">
-          <span className="inline-flex items-center gap-2"><CheckCircle2 size={15} />Total marks</span>
-          <span className="font-semibold text-slate-900 dark:text-white">{assessment.total_marks}</span>
-        </div>
-        <div className="flex items-center justify-between gap-3 text-slate-600 dark:text-slate-300">
-          <span className="inline-flex items-center gap-2"><Clock3 size={15} />Time limit</span>
-          <span className="font-semibold text-slate-900 dark:text-white">{assessment.is_timed === false ? 'None' : `${assessment.duration_minutes} min`}</span>
-        </div>
-        <div className="flex items-start justify-between gap-3 text-xs text-slate-500">
-          <span className="inline-flex items-center gap-2"><CalendarClock size={15} />{category === 'upcoming' ? 'Starts' : 'Ends'}</span>
-          <span className="text-right">{dateLabel(category === 'upcoming' ? assessment.start_time : assessment.end_time)}</span>
-        </div>
-      </div>
-      <Button className="mt-auto" variant={category === 'active' ? 'primary' : 'secondary'} fullWidth onClick={onOpen}>
-        {actionText}<ArrowRight size={16} />
+      {assessment.description && (
+        <CardDescription className="mt-2 line-clamp-2">{assessment.description}</CardDescription>
+      )}
+      <dl className="my-4 space-y-3 border-t border-slate-100 pt-4 text-sm dark:border-slate-800">
+        <DetailRow icon={ClipboardList} label="Questions">
+          {assessment.question_count ?? assessment.assessment_questions?.length ?? 0}
+        </DetailRow>
+        <DetailRow icon={CheckCircle2} label="Total marks">{assessment.total_marks ?? '—'}</DetailRow>
+        <DetailRow icon={Clock3} label="Time limit">
+          {assessment.is_timed === false ? 'None' : `${assessment.duration_minutes} min`}
+        </DetailRow>
+        <DetailRow icon={CalendarClock} label={category === 'upcoming' ? 'Starts' : 'Ends'}>
+          {dateLabel(category === 'upcoming' ? assessment.start_time : assessment.end_time)}
+        </DetailRow>
+      </dl>
+      <Button className="mt-auto" variant={category === 'active' ? 'primary' : 'outline'} fullWidth onClick={onOpen}>
+        {actionText}<ArrowRight className="h-4 w-4" aria-hidden="true" />
       </Button>
     </Card>
   );
@@ -210,90 +239,113 @@ const StudentDashboard = ({ filter = 'all' }) => {
   };
 
   const renderCards = (items, category, limit = Infinity) => (
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      {items.slice(0, limit).map((assessment) => (
-        <AssessmentCard key={assessment.id} assessment={assessment} category={category}
-          onOpen={() => openAssessment(assessment, category)} />
-      ))}
-      {items.length === 0 && (
-        <div className="col-span-full rounded-xl border border-dashed border-slate-300 px-5 py-10 text-center text-sm text-slate-500 dark:border-slate-700">
-          No {category} assessments right now.
-        </div>
-      )}
-    </div>
-  );
-
-  const pageTitle = filter === 'all' ? 'My assessments' : `${filter[0].toUpperCase()}${filter.slice(1)} assessments`;
-
-  return (
-    <div className="space-y-6 p-4 sm:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Welcome back{user?.first_name ? `, ${user.first_name}` : ''}</h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{pageTitle} and your assessment schedule.</p>
-        </div>
-        <Button variant="secondary" onClick={() => { loadDashboard(); setResultsRefreshKey((current) => current + 1); }} loading={loading} icon={RefreshCw}>Refresh</Button>
-      </div>
-
-      <div className="flex gap-2 overflow-x-auto border-b border-slate-200 pb-2 dark:border-slate-800" role="tablist" aria-label="Assessment categories">
-        {tabs.map((tab) => (
-          <button key={tab.key} type="button" role="tab" aria-selected={filter === tab.key}
-            onClick={() => navigate(tab.path)}
-            className={`shrink-0 rounded-lg px-3.5 py-2 text-sm font-semibold transition ${filter === tab.key
-              ? 'bg-primary-50 text-primary-700 dark:bg-primary-950/50 dark:text-primary-300'
-              : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
-            {tab.label}
-            {tab.key !== 'all' && <span className="ml-2 text-xs opacity-70">{categorized[tab.key].length}</span>}
-          </button>
+    items.length === 0 ? (
+      <EmptyState icon={emptyIcons[category] || ClipboardList} title={emptyCopy[category]?.title || 'No assessments right now'}
+        description={emptyCopy[category]?.description} />
+    ) : (
+      <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2 xl:grid-cols-3">
+        {items.slice(0, limit).map((assessment) => (
+          <AssessmentCard key={assessment.id} assessment={assessment} category={category}
+            onOpen={() => openAssessment(assessment, category)} />
         ))}
       </div>
+    )
+  );
 
-      {error && <Alert type="error" title="Assessments could not be loaded">{error}</Alert>}
+  const pageTitle = filter === 'all' ? 'My Assessments' : `${filter[0].toUpperCase()}${filter.slice(1)} Assessments`;
+  const headerTitle = filter === 'all'
+    ? `Welcome back${user?.first_name ? `, ${user.first_name}` : ''}`
+    : pageTitle;
+  const sectionTitles = { active: 'Active Assessments', upcoming: 'Upcoming Assessments', completed: 'Completed Assessments' };
+
+  const renderSection = (category) => (
+    <section key={category} className="space-y-4" aria-labelledby={`section-${category}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id={`section-${category}`} className="text-lg font-semibold text-slate-900 dark:text-white">{sectionTitles[category]}</h2>
+        {categorized[category].length > 3 && (
+          <Button size="sm" variant="ghost" onClick={() => navigate(`/student/assessments/${category}`)}>
+            View all<ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Button>
+        )}
+      </div>
+      {renderCards(categorized[category], category, 3)}
+    </section>
+  );
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={headerTitle}
+        actions={(
+          <Button variant="outline" onClick={() => { loadDashboard(); setResultsRefreshKey((current) => current + 1); }} loading={loading} icon={RefreshCw}>
+            Refresh
+          </Button>
+        )}
+      >
+        <div className="flex w-full flex-wrap gap-2 border-b border-slate-200 pb-2 dark:border-slate-800" role="tablist" aria-label="Assessment categories">
+          {tabs.map((tab) => (
+            <button key={tab.key} type="button" role="tab" aria-selected={filter === tab.key}
+              onClick={() => navigate(tab.path)}
+              className={`inline-flex min-h-11 shrink-0 items-center rounded-lg px-3 text-sm font-semibold transition-colors duration-150 ease-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${filter === tab.key
+                ? 'bg-primary-50 text-primary-700 dark:bg-primary-950/50 dark:text-primary-300'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'}`}>
+              {tab.label}
+              {tab.key !== 'all' && !loading && (
+                <span className="ml-2 tabular-nums opacity-70">
+                  <span className="sr-only">(</span>{categorized[tab.key].length}<span className="sr-only">)</span>
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </PageHeader>
 
       {loading ? (
-        <div className="py-20 text-center text-sm text-slate-500">Loading your assessments…</div>
+        <div className="py-16"><LoadingSpinner size="lg" label="Loading your assessments…" /></div>
+      ) : error ? (
+        <ErrorState message={`${error} Check your connection and try again.`} onRetry={() => loadDashboard()} />
       ) : filter === 'all' ? (
         <div className="space-y-8">
-          {(['active', 'upcoming', 'completed']).map((category) => (
-            <section key={category} className="space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div><h2 className="text-lg font-bold capitalize text-slate-900 dark:text-white">{category} assessments</h2>
-                  <p className="text-sm text-slate-500">{categorized[category].length} assigned</p></div>
-                {categorized[category].length > 3 && (
-                  <Button size="sm" variant="ghost" onClick={() => navigate(`/student/assessments/${category}`)}>View all</Button>
-                )}
-              </div>
-              {renderCards(categorized[category], category, 3)}
-            </section>
-          ))}
-          <Card className="space-y-4">
+          {renderSection('active')}
+          {renderSection('upcoming')}
+
+          <section className="space-y-4" aria-labelledby="section-results">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <span className="rounded-xl bg-primary-50 p-2.5 text-primary-700 dark:bg-primary-950 dark:text-primary-300"><BarChart3 size={20} /></span>
-                <div><CardTitle className="text-base">Recent results</CardTitle><CardDescription>Latest submitted assessment scorecards.</CardDescription></div>
-              </div>
-              <Button size="sm" variant="ghost" onClick={() => navigate('/student/results')}>All results<ArrowRight size={15} /></Button>
+              <h2 id="section-results" className="text-lg font-semibold text-slate-900 dark:text-white">Recent Results</h2>
+              <Button size="sm" variant="ghost" onClick={() => navigate('/student/results')}>
+                All results<ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Button>
             </div>
-            {resultsLoading ? <p className="py-4 text-sm text-slate-500">Loading scorecards…</p> : recentResults.length ? (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {resultsLoading ? (
+              <Card><LoadingSpinner size="md" label="Loading results…" /></Card>
+            ) : recentResults.length ? (
+              <Card as="ul" className="divide-y divide-slate-100 py-1 dark:divide-slate-800">
                 {recentResults.map((result) => (
-                  <div key={result.assignment_id || result.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                    <div><p className="font-medium text-slate-900 dark:text-white">{result.assessment_title}</p><p className="text-xs text-slate-500">{result.marks_obtained} / {result.total_marks} marks · {Number(result.percentage || 0).toFixed(1)}%</p></div>
-                    <Badge className="capitalize">{(result.status || 'processing').replaceAll('_', ' ')}</Badge>
-                  </div>
+                  <li key={result.assignment_id || result.id} className="flex items-center justify-between gap-3 py-3">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-slate-900 dark:text-white" title={result.assessment_title}>{result.assessment_title || '—'}</p>
+                      <p className="text-sm tabular-nums text-slate-600 dark:text-slate-400">
+                        {result.marks_obtained ?? '—'} / {result.total_marks ?? '—'} marks · {Number(result.percentage || 0).toFixed(1)}%
+                      </p>
+                    </div>
+                    <Badge variant={resultVariant(result.status)} className="shrink-0">{(result.status || 'processing').replaceAll('_', ' ')}</Badge>
+                  </li>
                 ))}
-              </div>
-            ) : <p className="py-4 text-sm text-slate-500">No submitted scorecards yet.</p>}
-          </Card>
+              </Card>
+            ) : (
+              <EmptyState icon={BarChart3} title="No results yet" description="Your scores appear here after you submit an assessment." />
+            )}
+          </section>
+
+          {renderSection('completed')}
+
           <Card className="border-sky-200 bg-sky-50/60 dark:border-sky-900 dark:bg-sky-950/20">
-            <CardTitle className="text-base">Need help?</CardTitle>
-            <CardDescription>Open an assessment to read its instructions. Your coding workspace opens when you start an active assessment.</CardDescription>
+            <CardTitle as="h2" className="text-base">Need help?</CardTitle>
+            <CardDescription>Open an assessment to read its instructions. The coding workspace opens when you start an active assessment.</CardDescription>
           </Card>
         </div>
       ) : (
-        <section className="space-y-4">
-          <div><h2 className="text-lg font-bold capitalize text-slate-900 dark:text-white">{filter} assessments</h2>
-            <p className="text-sm text-slate-500">{visibleAssessments.length} assigned</p></div>
+        <section aria-label={pageTitle}>
           {renderCards(visibleAssessments, filter)}
         </section>
       )}

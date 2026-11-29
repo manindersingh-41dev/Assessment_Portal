@@ -20,17 +20,17 @@ export const NotFoundPage = () => {
         <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-primary-50 text-primary-700 ring-1 ring-primary-600/10 dark:bg-primary-950/60 dark:text-primary-300 dark:ring-primary-400/20">
           <Compass className="h-8 w-8" aria-hidden="true" />
         </div>
-        <p className="text-sm font-semibold uppercase tracking-[0.16em] text-primary-600 dark:text-primary-400">Page not found</p>
-        <h1 className="mt-3 text-5xl font-bold tracking-tight text-slate-900 dark:text-white">404</h1>
-        <p className="mx-auto mt-4 max-w-sm text-base leading-relaxed text-slate-600 dark:text-slate-400">
-          This address doesn’t lead to a page in the assessment portal. Check the link or return to your workspace.
+        <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">Page not found</h1>
+        <p className="mx-auto mt-3 max-w-sm text-base leading-relaxed text-slate-600 dark:text-slate-400">
+          This address doesn’t lead to a page in the assessment portal (error 404). Check the link, or go to your {isAuthenticated ? 'dashboard' : 'sign-in page'}.
         </p>
-        <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
-          <Button variant="primary" onClick={() => navigate(homePath, { replace: true })}>
-            Go to {isAuthenticated ? 'dashboard' : 'sign in'}
-          </Button>
+        {/* Outline first, main button last; on phones the main button sits on top. */}
+        <div className="mt-8 flex flex-col-reverse justify-center gap-3 sm:flex-row">
           <Button variant="outline" icon={ArrowLeft} onClick={() => navigate(-1)}>
             Go back
+          </Button>
+          <Button variant="primary" onClick={() => navigate(homePath, { replace: true })}>
+            Go to {isAuthenticated ? 'dashboard' : 'sign in'}
           </Button>
         </div>
       </div>

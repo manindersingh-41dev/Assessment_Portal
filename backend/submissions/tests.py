@@ -35,18 +35,16 @@ class CodeSubmissionModelTests(TestCase):
             email='faculty@geetauniversity.edu.in',
             password='testpass123',
             role='faculty',
-            is_approved=True,
+            is_faculty_approved=True,
             is_email_verified=True
         )
 
         now = timezone.now()
         self.assessment = Assessment.objects.create(
             title='Test Assessment',
-            start_datetime=now - timedelta(hours=1),
-            end_datetime=now + timedelta(hours=2),
+            start_time=now - timedelta(hours=1),
+            end_time=now + timedelta(hours=2),
             duration_minutes=120,
-            total_marks=100,
-            passing_marks=60,
             created_by=self.faculty,
             is_published=True
         )
@@ -70,21 +68,15 @@ class CodeSubmissionModelTests(TestCase):
         self.assessment_question = AssessmentQuestion.objects.create(
             assessment=self.assessment,
             question=self.question,
-            question_title=self.question.title,
-            question_description=self.question.description,
-            question_input_format=self.question.input_format,
-            question_output_format=self.question.output_format,
-            question_constraints=self.question.constraints,
-            question_difficulty=self.question.difficulty,
-            question_language=self.question.language,
-            question_order=1,
+            order=1,
             marks=10
         )
 
         self.assignment = AssessmentAssignment.objects.create(
             assessment=self.assessment,
             student=self.student,
-            status=AssessmentAssignment.Status.STARTED
+            status=AssessmentAssignment.Status.STARTED,
+            started_at=timezone.now()
         )
 
     def test_submission_creation(self):
@@ -109,6 +101,8 @@ class CodeSubmissionModelTests(TestCase):
             student=self.student,
             source_code='#include <stdio.h>\nint main() { return 0; }',
             language='c',
+            status=CodeSubmission.Status.COMPLETED,
+            verdict=CodeSubmission.Verdict.ACCEPTED,
             total_test_cases=5,
             passed_test_cases=5,
             marks_obtained=10
@@ -150,18 +144,16 @@ class TestCaseVerdictModelTests(TestCase):
             email='faculty@geetauniversity.edu.in',
             password='testpass123',
             role='faculty',
-            is_approved=True,
+            is_faculty_approved=True,
             is_email_verified=True
         )
 
         now = timezone.now()
         self.assessment = Assessment.objects.create(
             title='Test Assessment',
-            start_datetime=now - timedelta(hours=1),
-            end_datetime=now + timedelta(hours=2),
+            start_time=now - timedelta(hours=1),
+            end_time=now + timedelta(hours=2),
             duration_minutes=120,
-            total_marks=100,
-            passing_marks=60,
             created_by=self.faculty,
             is_published=True
         )
@@ -185,21 +177,15 @@ class TestCaseVerdictModelTests(TestCase):
         self.assessment_question = AssessmentQuestion.objects.create(
             assessment=self.assessment,
             question=self.question,
-            question_title=self.question.title,
-            question_description=self.question.description,
-            question_input_format=self.question.input_format,
-            question_output_format=self.question.output_format,
-            question_constraints=self.question.constraints,
-            question_difficulty=self.question.difficulty,
-            question_language=self.question.language,
-            question_order=1,
+            order=1,
             marks=10
         )
 
         self.assignment = AssessmentAssignment.objects.create(
             assessment=self.assessment,
             student=self.student,
-            status=AssessmentAssignment.Status.STARTED
+            status=AssessmentAssignment.Status.STARTED,
+            started_at=timezone.now()
         )
 
         self.submission = CodeSubmission.objects.create(
@@ -313,18 +299,16 @@ class SubmissionServiceTests(TestCase):
             email='faculty@geetauniversity.edu.in',
             password='testpass123',
             role='faculty',
-            is_approved=True,
+            is_faculty_approved=True,
             is_email_verified=True
         )
 
         now = timezone.now()
         self.assessment = Assessment.objects.create(
             title='Test Assessment',
-            start_datetime=now - timedelta(hours=1),
-            end_datetime=now + timedelta(hours=2),
+            start_time=now - timedelta(hours=1),
+            end_time=now + timedelta(hours=2),
             duration_minutes=120,
-            total_marks=100,
-            passing_marks=60,
             created_by=self.faculty,
             is_published=True
         )
@@ -348,21 +332,15 @@ class SubmissionServiceTests(TestCase):
         self.assessment_question = AssessmentQuestion.objects.create(
             assessment=self.assessment,
             question=self.question,
-            question_title=self.question.title,
-            question_description=self.question.description,
-            question_input_format=self.question.input_format,
-            question_output_format=self.question.output_format,
-            question_constraints=self.question.constraints,
-            question_difficulty=self.question.difficulty,
-            question_language=self.question.language,
-            question_order=1,
+            order=1,
             marks=10
         )
 
         self.assignment = AssessmentAssignment.objects.create(
             assessment=self.assessment,
             student=self.student,
-            status=AssessmentAssignment.Status.STARTED
+            status=AssessmentAssignment.Status.STARTED,
+            started_at=timezone.now()
         )
 
     def test_validate_submission_eligibility(self):
@@ -380,11 +358,9 @@ class SubmissionServiceTests(TestCase):
         """Test eligibility after deadline."""
         past_assessment = Assessment.objects.create(
             title='Past Assessment',
-            start_datetime=timezone.now() - timedelta(hours=3),
-            end_datetime=timezone.now() - timedelta(hours=1),
+            start_time=timezone.now() - timedelta(hours=3),
+            end_time=timezone.now() - timedelta(hours=1),
             duration_minutes=120,
-            total_marks=100,
-            passing_marks=60,
             created_by=self.faculty,
             is_published=True
         )
@@ -392,7 +368,8 @@ class SubmissionServiceTests(TestCase):
         past_assignment = AssessmentAssignment.objects.create(
             assessment=past_assessment,
             student=self.student,
-            status=AssessmentAssignment.Status.STARTED
+            status=AssessmentAssignment.Status.STARTED,
+            started_at=timezone.now()
         )
 
         is_eligible, error = SubmissionService.validate_submission_eligibility(
@@ -438,7 +415,7 @@ class SubmissionAPITests(APITestCase):
             email='faculty@geetauniversity.edu.in',
             password='testpass123',
             role='faculty',
-            is_approved=True,
+            is_faculty_approved=True,
             is_email_verified=True
         )
 
@@ -450,11 +427,9 @@ class SubmissionAPITests(APITestCase):
         now = timezone.now()
         self.assessment = Assessment.objects.create(
             title='Test Assessment',
-            start_datetime=now - timedelta(hours=1),
-            end_datetime=now + timedelta(hours=2),
+            start_time=now - timedelta(hours=1),
+            end_time=now + timedelta(hours=2),
             duration_minutes=120,
-            total_marks=100,
-            passing_marks=60,
             created_by=self.faculty,
             is_published=True
         )
@@ -478,25 +453,19 @@ class SubmissionAPITests(APITestCase):
         self.assessment_question = AssessmentQuestion.objects.create(
             assessment=self.assessment,
             question=self.question,
-            question_title=self.question.title,
-            question_description=self.question.description,
-            question_input_format=self.question.input_format,
-            question_output_format=self.question.output_format,
-            question_constraints=self.question.constraints,
-            question_difficulty=self.question.difficulty,
-            question_language=self.question.language,
-            question_order=1,
+            order=1,
             marks=10
         )
 
         self.assignment = AssessmentAssignment.objects.create(
             assessment=self.assessment,
             student=self.student,
-            status=AssessmentAssignment.Status.STARTED
+            status=AssessmentAssignment.Status.STARTED,
+            started_at=timezone.now()
         )
 
     def test_submit_code(self):
-        """Test submitting code."""
+        """Server-side submission is retired: the route answers 410 Gone."""
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.student_token}')
 
         data = {
@@ -505,16 +474,17 @@ class SubmissionAPITests(APITestCase):
         }
 
         response = self.client.post(
-            f'/api/submissions/submit/{self.assignment.id}/',
+            f'/api/submissions/create/submit/{self.assignment.id}/',
             data,
             format='json'
         )
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertIn('submission_id', response.data)
+        # Submissions now go through /api/submissions/client-evaluations/.
+        self.assertEqual(response.status_code, status.HTTP_410_GONE)
+        self.assertFalse(CodeSubmission.objects.exists())
 
     def test_submit_invalid_code(self):
-        """Test submitting invalid code."""
+        """Invalid code on the retired server-side route also gets 410."""
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.student_token}')
 
         data = {
@@ -523,12 +493,12 @@ class SubmissionAPITests(APITestCase):
         }
 
         response = self.client.post(
-            f'/api/submissions/submit/{self.assignment.id}/',
+            f'/api/submissions/create/submit/{self.assignment.id}/',
             data,
             format='json'
         )
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_410_GONE)
 
     def test_list_submissions(self):
         """Test listing submissions."""
@@ -542,7 +512,7 @@ class SubmissionAPITests(APITestCase):
         )
 
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {self.student_token}')
-        response = self.client.get('/api/submissions/list/')
+        response = self.client.get('/api/submissions/list/list/')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertGreater(len(response.data['results']), 0)

@@ -4,6 +4,7 @@ Authentication and email services.
 Handles OTP generation, email sending, and business logic for authentication.
 """
 
+import logging
 import random
 from django.core.mail import send_mail
 from django.utils import timezone
@@ -11,6 +12,8 @@ from django.conf import settings
 from datetime import timedelta
 
 from .models import EmailOTP, User, LoginAttempt
+
+logger = logging.getLogger(__name__)
 
 
 class EmailService:
@@ -78,7 +81,8 @@ Geeta University Portal Team
             )
             return True
         except Exception as e:
-            print(f"Failed to send email to {email}: {str(e)}")
+            # The address is left out of the log on purpose (personal data).
+            logger.exception("Failed to send email: %s", type(e).__name__)
             return False
 
 

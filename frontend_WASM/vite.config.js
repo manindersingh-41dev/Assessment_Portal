@@ -34,6 +34,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
-    minify: false,
+    // Minify production builds (the default); it was off, which tripled the JS size.
+    minify: true,
   },
 })

@@ -698,11 +698,12 @@ class SubmissionListView(viewsets.ViewSet):
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-            latest_submission_ids = CodeSubmission.objects.filter(
-                assignment=assignment
-            ).order_by(
-                'question_id', '-created_at', '-id'
-            ).distinct('question_id').values('id')
+            latest_submission_ids = [
+                submission.id
+                for submission in SubmissionService.latest_submissions_by_question(
+                    assignment
+                ).values()
+            ]
             submissions = CodeSubmission.objects.filter(
                 id__in=latest_submission_ids
             ).select_related('question__question').defer(

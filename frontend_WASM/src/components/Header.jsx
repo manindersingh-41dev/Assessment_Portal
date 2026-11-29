@@ -9,24 +9,26 @@ import { Badge } from './Common.jsx';
 
 const getPageTitle = (pathname) => {
   const routes = [
-    ['/faculty/dashboard', 'Faculty dashboard'],
-    ['/faculty/questions/create', 'Create question'],
-    ['/faculty/questions', 'Question bank'],
-    ['/faculty/assessments/create', 'Create assessment'],
+    ['/faculty/dashboard', 'Faculty Dashboard'],
+    ['/faculty/questions/create', 'Create Question'],
+    ['/faculty/questions', 'Question Bank'],
+    ['/faculty/assessments/create', 'Create Assessment'],
     ['/faculty/assessments', 'Assessments'],
     ['/faculty/results', 'Results'],
+    ['/faculty/students', 'Students'],
     ['/faculty/profile', 'Profile'],
-    ['/student/dashboard', 'Student dashboard'],
-    ['/student/assessments/active', 'Active assessments'],
-    ['/student/assessments/upcoming', 'Upcoming assessments'],
-    ['/student/assessments/completed', 'Completed assessments'],
-    ['/student/assessments', 'My assessments'],
-    ['/student/submissions', 'My submissions'],
-    ['/student/results', 'My results'],
+    ['/dashboard', 'Student Dashboard'],
+    ['/student/dashboard', 'Student Dashboard'],
+    ['/student/assessments/active', 'Active Assessments'],
+    ['/student/assessments/upcoming', 'Upcoming Assessments'],
+    ['/student/assessments/completed', 'Completed Assessments'],
+    ['/student/assessments', 'My Assessments'],
+    ['/student/submissions', 'My Submissions'],
+    ['/student/results', 'My Results'],
     ['/student/profile', 'Profile'],
-    ['/assessment/', 'Assessment workspace'],
+    ['/assessment/', 'Assessment Workspace'],
   ];
-  return routes.find(([path]) => pathname === path || pathname.startsWith(path + '/') || path.endsWith('/') && pathname.startsWith(path))?.[1] || 'Assessment portal';
+  return routes.find(([path]) => pathname === path || pathname.startsWith(path + '/') || path.endsWith('/') && pathname.startsWith(path))?.[1] || 'Assessment Portal';
 };
 
 const getInitials = (user) => {
@@ -95,28 +97,27 @@ export const Header = ({ onMenuClick }) => {
   };
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between border-b border-slate-200 bg-white/95 px-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 sm:px-5 lg:px-7">
+    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 sm:px-6 lg:px-8">
       <div className="flex min-w-0 items-center gap-3">
         {onMenuClick && (
           <button
             type="button"
             onClick={onMenuClick}
-            className="rounded-lg p-2 text-slate-600 transition hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-slate-300 dark:hover:bg-slate-800 md:hidden"
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-slate-300 dark:hover:bg-slate-800 md:hidden"
             aria-label="Open navigation menu"
             aria-controls="primary-navigation"
           >
             <Menu className="h-5 w-5" aria-hidden="true" />
           </button>
         )}
-        <Link to={user?.role === 'faculty' ? '/faculty/dashboard' : '/student/dashboard'} className="flex min-w-0 items-center gap-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 md:hidden">
+        <Link to={user?.role === 'faculty' ? '/faculty/dashboard' : '/student/dashboard'} className="flex min-w-0 items-center gap-2.5 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 md:hidden">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary-600 text-white">
             <GraduationCap className="h-5 w-5" aria-hidden="true" />
           </span>
           <span className="truncate text-sm font-bold text-slate-900 dark:text-white">Geeta Assessment</span>
         </Link>
         <div className="hidden min-w-0 md:block">
-          <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{pageTitle}</p>
-          <p className="text-xs capitalize text-slate-500 dark:text-slate-400">{user?.role || 'Workspace'}</p>
+          <p className="truncate text-base font-semibold text-slate-900 dark:text-white">{pageTitle}</p>
         </div>
       </div>
 
@@ -124,7 +125,7 @@ export const Header = ({ onMenuClick }) => {
         <button
           type="button"
           onClick={toggleTheme}
-          className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+          className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
           aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
           title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
         >
@@ -136,7 +137,7 @@ export const Header = ({ onMenuClick }) => {
             ref={triggerRef}
             type="button"
             onClick={() => setMenuPath(menuOpen ? null : pathname)}
-            className="flex items-center gap-2 rounded-xl p-1.5 pr-2 text-left transition hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:hover:bg-slate-800 sm:pr-3"
+            className="flex min-h-11 items-center gap-2 rounded-xl p-1 pr-2 text-left transition hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:hover:bg-slate-800 sm:pr-3"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-controls={menuId}
@@ -147,9 +148,9 @@ export const Header = ({ onMenuClick }) => {
             </span>
             <span className="hidden max-w-40 sm:block">
               <span className="block truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{displayName}</span>
-              <span className="block text-left text-[11px] capitalize text-slate-500 dark:text-slate-400">{user?.role || 'Account'}</span>
+              <span className="block text-left text-xs capitalize text-slate-500 dark:text-slate-400">{user?.role || 'Account'}</span>
             </span>
-            <ChevronDown className={`hidden h-4 w-4 text-slate-400 transition sm:block ${menuOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+            <ChevronDown className={`hidden h-4 w-4 text-slate-500 dark:text-slate-400 transition sm:block ${menuOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
           </button>
 
           {menuOpen && (
@@ -159,7 +160,7 @@ export const Header = ({ onMenuClick }) => {
                 <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{user?.email}</p>
                 {user?.role && <Badge className="mt-2" variant={user.role === 'faculty' ? 'primary' : 'info'}>{user.role}</Badge>}
               </div>
-              <div className="p-1.5">
+              <div className="p-2">
                 <button
                   type="button"
                   role="menuitem"
@@ -167,7 +168,7 @@ export const Header = ({ onMenuClick }) => {
                     setMenuPath(null);
                     navigate(profilePath);
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-700 transition hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-700 transition hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   <UserRound className="h-4 w-4" aria-hidden="true" /> Profile
                 </button>
@@ -175,9 +176,9 @@ export const Header = ({ onMenuClick }) => {
                   type="button"
                   role="menuitem"
                   onClick={handleLogout}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-rose-700 transition hover:bg-rose-50 focus:outline-none focus:ring-2 focus:ring-rose-500 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                  className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-rose-700 transition hover:bg-rose-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:text-rose-300 dark:hover:bg-rose-950/40"
                 >
-                  <LogOut className="h-4 w-4" aria-hidden="true" /> Sign out
+                  <LogOut className="h-4 w-4" aria-hidden="true" /> Sign Out
                 </button>
               </div>
             </div>

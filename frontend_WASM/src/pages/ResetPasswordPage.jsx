@@ -6,7 +6,15 @@ import { Card } from '../components/Common.jsx';
 import { useAuthStore } from '../store/authStore.js';
 import { useNotificationStore } from '../store/notificationStore.js';
 
-const fieldClass = 'w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/30 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100';
+const fieldBase = 'min-h-11 w-full rounded-xl border bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/30 dark:bg-slate-800/70 dark:text-slate-100';
+const fieldClass = `${fieldBase} border-slate-200 dark:border-slate-700`;
+const invalidFieldClass = `${fieldBase} border-danger-500 dark:border-danger-400`;
+const labelClass = 'mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300';
+
+// Error text shown directly under the field it belongs to.
+const FieldError = ({ id, children }) => (
+  <p id={id} className="mt-1.5 text-sm text-danger-600 dark:text-danger-400" role="alert">{children}</p>
+);
 
 const ResetPasswordPage = () => {
   const location = useLocation();
@@ -18,27 +26,34 @@ const ResetPasswordPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  // Which field the current error belongs to ('' = a general error shown above the form).
+  const [errorField, setErrorField] = useState('');
   const resetPassword = useAuthStore((state) => state.resetPassword);
   const addNotification = useNotificationStore((state) => state.addNotification);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
     setErrorMessage('');
+    setErrorField('');
     const normalizedEmail = email.trim().toLowerCase();
     if (!/^\d{6}$/.test(otp)) {
+      setErrorField('otp');
       setErrorMessage('Enter the 6-digit code from your email.');
       return;
     }
     if (password.length < 8) {
+      setErrorField('password');
       setErrorMessage('Your password must be at least 8 characters long.');
       return;
     }
     if (/^\d+$/.test(password)) {
-      setErrorMessage('Your password cannot contain only numbers.');
+      setErrorField('password');
+      setErrorMessage('Your password cannot contain only numbers. Add a letter or symbol.');
       return;
     }
     if (password !== confirmPassword) {
-      setErrorMessage('The passwords do not match.');
+      setErrorField('confirm');
+      setErrorMessage('The passwords do not match. Type the same password in both fields.');
       return;
     }
 
@@ -60,18 +75,17 @@ const ResetPasswordPage = () => {
   };
 
   return (
-    <Card className="rounded-2xl border border-slate-200/80 bg-white/90 p-7 shadow-xl backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/90 sm:p-8">
-      <Link to="/forgot-password" className="mb-5 inline-flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white">
+    <Card className="rounded-2xl border border-slate-300 bg-white/90 p-6 backdrop-blur-md dark:border-slate-700 dark:bg-slate-900/90 sm:p-8">
+      <Link to="/forgot-password" className="mb-4 inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-slate-400 dark:hover:text-white">
         <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Request a new code
       </Link>
       <div className="mb-6">
-        <p className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-primary-600 dark:text-primary-400">Secure your account</p>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Set a new password</h1>
-        <p className="mt-2 text-sm leading-relaxed text-slate-500 dark:text-slate-400">Enter the code we emailed you and choose a new password.</p>
+        <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">Set a new password</h1>
+        <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">Enter the code we emailed you and choose a new password.</p>
       </div>
 
-      {errorMessage && (
-        <div className="mb-5 flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-800 dark:border-rose-900/50 dark:bg-rose-950/60 dark:text-rose-200" role="alert">
+      {errorMessage && !errorField && (
+        <div className="mb-4 flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900/50 dark:bg-rose-950/60 dark:text-rose-200" role="alert">
           <AlertCircle className="mt-0.5 h-5 w-5 flex-shrink-0" aria-hidden="true" />
           <p>{errorMessage}</p>
         </div>
@@ -79,40 +93,69 @@ const ResetPasswordPage = () => {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label htmlFor="reset-email" className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">University email</label>
+          <label htmlFor="reset-email" className={labelClass}>University email</label>
           <div className="relative">
-            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 dark:text-slate-400" aria-hidden="true" />
             <input id="reset-email" className={`${fieldClass} pl-10`} type="email" autoComplete="email" autoCapitalize="none" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@geetauniversity.edu.in" />
           </div>
         </div>
         <div>
-          <label htmlFor="reset-otp" className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">Reset code</label>
+          <label htmlFor="reset-otp" className={labelClass}>Reset code</label>
           <div className="relative">
-            <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
-            <input id="reset-otp" className={`${fieldClass} pl-10 font-mono tracking-[0.3em]`} type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" />
+            <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+            <input
+              id="reset-otp"
+              className={`${errorField === 'otp' ? invalidFieldClass : fieldClass} pl-10 font-mono tracking-[0.3em]`}
+              type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required
+              value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="123456"
+              aria-invalid={errorField === 'otp' || undefined}
+              aria-describedby={errorField === 'otp' ? 'reset-otp-error' : undefined}
+            />
           </div>
+          {errorField === 'otp' && <FieldError id="reset-otp-error">{errorMessage}</FieldError>}
         </div>
         <div>
-          <label htmlFor="reset-password" className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">New password</label>
+          <label htmlFor="reset-password" className={labelClass}>New password</label>
           <div className="relative">
-            <LockKeyhole className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
-            <input id="reset-password" className={`${fieldClass} pl-10 pr-12`} type={showPassword ? 'text' : 'password'} autoComplete="new-password" minLength={8} required value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters" />
-            <button type="button" onClick={() => setShowPassword((visible) => !visible)} className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:hover:text-slate-200" aria-label={showPassword ? 'Hide password' : 'Show password'}>
-              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            <LockKeyhole className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+            <input
+              id="reset-password"
+              className={`${errorField === 'password' ? invalidFieldClass : fieldClass} pl-10 pr-12`}
+              type={showPassword ? 'text' : 'password'} autoComplete="new-password" minLength={8} required
+              value={password} onChange={(event) => setPassword(event.target.value)}
+              aria-invalid={errorField === 'password' || undefined}
+              aria-describedby={errorField === 'password' ? 'reset-password-error' : 'reset-password-hint'}
+            />
+            <button type="button" onClick={() => setShowPassword((visible) => !visible)} className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:hover:text-slate-200" aria-label={showPassword ? 'Hide passwords' : 'Show passwords'}>
+              {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
             </button>
           </div>
-          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">Use at least 8 characters and include something other than numbers.</p>
+          {errorField === 'password'
+            ? <FieldError id="reset-password-error">{errorMessage}</FieldError>
+            : <p id="reset-password-hint" className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">At least 8 characters, not only numbers.</p>}
         </div>
         <div>
-          <label htmlFor="reset-confirm-password" className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">Confirm new password</label>
+          <label htmlFor="reset-confirm-password" className={labelClass}>Confirm new password</label>
           <div className="relative">
-            <input id="reset-confirm-password" className={`${fieldClass} pr-10`} type={showPassword ? 'text' : 'password'} autoComplete="new-password" minLength={8} required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Re-enter your password" />
-            {confirmPassword && password === confirmPassword && <Check className="absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-emerald-500" aria-label="Passwords match" />}
+            <input
+              id="reset-confirm-password"
+              className={`${errorField === 'confirm' ? invalidFieldClass : fieldClass} pr-10`}
+              type={showPassword ? 'text' : 'password'} autoComplete="new-password" minLength={8} required
+              value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)}
+              aria-invalid={errorField === 'confirm' || undefined}
+              aria-describedby={errorField === 'confirm' ? 'reset-confirm-error' : undefined}
+            />
+            {confirmPassword && password === confirmPassword && <Check className="absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />}
           </div>
+          {errorField === 'confirm'
+            ? <FieldError id="reset-confirm-error">{errorMessage}</FieldError>
+            : confirmPassword && password === confirmPassword && (
+              <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400" role="status">Passwords match.</p>
+            )}
         </div>
 
-        <Button type="submit" variant="primary" fullWidth loading={submitting} disabled={!email.trim() || otp.length !== 6} className="rounded-xl py-2.5 text-sm font-semibold shadow-md shadow-primary-500/20">
-          Reset password
+        <Button type="submit" variant="primary" fullWidth loading={submitting} disabled={!email.trim() || otp.length !== 6}>
+          {submitting ? 'Resetting password…' : 'Reset password'}
         </Button>
       </form>
     </Card>

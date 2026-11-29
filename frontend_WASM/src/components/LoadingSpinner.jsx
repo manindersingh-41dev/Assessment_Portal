@@ -10,11 +10,14 @@ const sizeClasses = {
   lg: 'h-10 w-10',
 };
 
-export const LoadingSpinner = ({ size = 'md', fullScreen = false, label = 'Loading' }) => {
+// Larger spinners show their words ("Loading…"); the tiny inline ones used in
+// buttons keep the words for screen readers only.
+export const LoadingSpinner = ({ size = 'md', fullScreen = false, label = 'Loading…' }) => {
+  const showLabel = size === 'md' || size === 'lg';
   const content = (
     <div className="flex items-center justify-center gap-3" role="status" aria-live="polite">
       <LoaderCircle className={`${sizeClasses[size] || sizeClasses.md} animate-spin text-primary-600 dark:text-primary-400`} aria-hidden="true" />
-      <span className="sr-only">{label}</span>
+      <span className={showLabel ? 'text-sm font-medium text-slate-600 dark:text-slate-300' : 'sr-only'}>{label}</span>
     </div>
   );
 

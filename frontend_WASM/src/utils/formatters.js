@@ -86,18 +86,6 @@ export const getRoleDisplay = (role) => {
 };
 
 /**
- * Get difficulty badge color
- */
-export const getDifficultyColor = (difficulty) => {
-  const colors = {
-    easy: 'success',
-    medium: 'warning',
-    hard: 'danger',
-  };
-  return colors[difficulty?.toLowerCase()] || 'primary';
-};
-
-/**
  * Truncate text
  */
 export const truncate = (text, length = 100) => {

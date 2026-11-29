@@ -34,18 +34,35 @@ def env_bool(name, default=False):
 # Core security settings
 # ---------------------------------------------------------------------------
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.getenv(
-    "SECRET_KEY",
-    "django-insecure-dev-key-do-not-use-in-production",
-)
-
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = env_bool("DEBUG", default=True)
+# Off unless DEBUG=True is set (local .env sets it), so a missing variable in
+# production never turns on the debug pages.
+DEBUG = env_bool("DEBUG", default=False)
+
+
+def env_setting(name, dev_default):
+    """Read a setting that production must set explicitly.
+
+    In development (DEBUG=True) a missing value falls back to `dev_default`.
+    In production a missing value stops the app at start-up instead of
+    silently using a localhost or insecure value.
+    """
+    value = os.getenv(name)
+    if value is not None and value.strip():
+        return value
+    if DEBUG:
+        return dev_default
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(f"The {name} environment variable must be set in production.")
+
+
+# SECURITY WARNING: keep the secret key used in production secret!
+SECRET_KEY = env_setting("SECRET_KEY", "django-insecure-dev-key-do-not-use-in-production")
 
 ALLOWED_HOSTS = [
     host.strip()
-    for host in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,0.0.0.0").split(",")
+    for host in env_setting("ALLOWED_HOSTS", "localhost,127.0.0.1,0.0.0.0").split(",")
     if host.strip()
 ]
 
@@ -114,7 +131,7 @@ ASGI_APPLICATION = "config.asgi.application"
 
 DATABASES = {
     "default": dj_database_url.config(
-        default=os.getenv(
+        default=env_setting(
             "DATABASE_URL",
             "postgres://postgres:postgres@localhost:5432/assessment_portal",
         ),
@@ -212,6 +229,8 @@ REST_FRAMEWORK = {
         "client_execution_cases": "120/hour",
         "client_evaluation_create": "60/hour",
         "client_evaluation_results": "120/hour",
+        # A real attempt page reports at most one integrity event every few seconds.
+        "integrity_event": "30/minute",
     },
 }
 
@@ -252,11 +271,34 @@ SIMPLE_JWT = {
 
 CORS_ALLOWED_ORIGINS = [
     origin.strip()
-    for origin in os.getenv(
+    for origin in env_setting(
         "CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
     ).split(",")
     if origin.strip()
 ]
+
+# Origins allowed to send CSRF-protected forms (Django admin over HTTPS).
+# Defaults to the CORS origins.
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CSRF_TRUSTED_ORIGINS", ",".join(CORS_ALLOWED_ORIGINS)).split(",")
+    if origin.strip()
+]
+
+# ---------------------------------------------------------------------------
+# HTTPS hardening (production only)
+# ---------------------------------------------------------------------------
+
+if not DEBUG:
+    # Render ends TLS at its proxy and forwards the original scheme here.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", default=True)
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    # Start with one day; raise to a year (31536000) once HTTPS is confirmed.
+    SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "86400"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", default=False)
+    SECURE_HSTS_PRELOAD = False
 
 CORS_ALLOW_CREDENTIALS = True
 
@@ -304,7 +346,7 @@ DEFAULT_FROM_EMAIL = os.getenv(
     "DEFAULT_FROM_EMAIL",
     "noreply@geetauniversity.edu.in"
 )
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
+FRONTEND_URL = env_setting("FRONTEND_URL", "http://localhost:5173")
 
 # ---------------------------------------------------------------------------
 # Code execution settings (sandbox limits for C program compilation/running)

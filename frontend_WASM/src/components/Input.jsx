@@ -20,7 +20,7 @@ export const Input = ({
   const helperId = helperText ? `${inputId}-description` : undefined;
   const Component = as === 'textarea' || as === 'select' ? as : 'input';
   const linkedDescriptions = [describedBy, helperId, errorId].filter(Boolean).join(' ') || undefined;
-  const baseClasses = `block w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800 ${error ? 'border-danger-500 focus:border-danger-500 focus:ring-danger-500/20' : 'border-slate-300 dark:border-slate-700'} ${Component === 'textarea' ? 'min-h-24 resize-y' : ''} ${className}`;
+  const baseClasses = `block w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:bg-slate-900 dark:text-slate-100 dark:disabled:bg-slate-800 ${error ? 'border-danger-500 focus:border-danger-500 focus:ring-danger-500/20' : 'border-slate-300 dark:border-slate-700'} ${Component === 'textarea' ? 'min-h-24 resize-y' : 'min-h-11'} ${className}`;
 
   return (
     <div className="w-full">

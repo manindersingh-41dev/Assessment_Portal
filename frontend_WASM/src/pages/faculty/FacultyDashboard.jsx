@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, ArrowRight, BookOpen, CheckCircle2, Clock3, RefreshCw, ShieldAlert, Users } from 'lucide-react';
+import { Activity, ArrowRight, CheckCircle2, ClipboardList, FileCode2, Gauge, Plus, RefreshCw, ShieldAlert, Users } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../../components/Button';
-import { Alert, Badge, Card } from '../../components/Common';
+import { Badge, Card, ErrorState, PageHeader, StatCard } from '../../components/Common';
+import LoadingSpinner from '../../components/LoadingSpinner';
 import { useAuthStore } from '../../store/authStore';
 import { useNotificationStore } from '../../store/notificationStore';
 import api from '../../api/client';
@@ -10,22 +11,14 @@ import { config } from '../../constants/config';
 
 const asList = (data) => Array.isArray(data) ? data : Array.isArray(data?.results) ? data.results : [];
 
-const metricStyles = [
-  'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300',
-  'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300',
-  'bg-violet-50 text-violet-700 dark:bg-violet-950/50 dark:text-violet-300',
-  'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300',
-  'bg-cyan-50 text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-300',
-  'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300',
-];
-
-const statusStyles = {
-  pending: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200',
-  compiling: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200',
-  compiled: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200',
-  executing: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200',
-  completed: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200',
-  failed: 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200',
+// Same meanings as before: amber = waiting, sky = in progress, emerald = done, rose = failed.
+const submissionStatusVariant = {
+  pending: 'warning',
+  compiling: 'info',
+  compiled: 'info',
+  executing: 'info',
+  completed: 'success',
+  failed: 'danger',
 };
 
 const FacultyDashboard = () => {
@@ -99,115 +92,88 @@ const FacultyDashboard = () => {
   };
 
   const metrics = [
-    { label: 'Assessments', value: stats?.total_assessments ?? 0, icon: BookOpen },
-    { label: 'Active now', value: stats?.active_assessments ?? 0, icon: Activity },
-    { label: 'Assigned students', value: stats?.total_students ?? 0, icon: Users },
-    { label: 'Submissions', value: stats?.total_submissions ?? 0, icon: CheckCircle2 },
-    { label: 'Average score', value: `${Number(stats?.average_score ?? 0).toFixed(1)}%`, icon: BookOpen },
-    { label: 'Acceptance rate', value: `${Number(stats?.acceptance_rate ?? 0).toFixed(1)}%`, icon: Clock3 },
+    { label: 'Assessments', value: stats?.total_assessments ?? 0, icon: ClipboardList, tone: 'primary' },
+    { label: 'Active Now', value: stats?.active_assessments ?? 0, icon: Activity, tone: 'success' },
+    { label: 'Assigned Students', value: stats?.total_students ?? 0, icon: Users, tone: 'info' },
+    { label: 'Submissions', value: stats?.total_submissions ?? 0, icon: FileCode2, tone: 'info' },
+    { label: 'Average Score', value: `${Number(stats?.average_score ?? 0).toFixed(1)}%`, icon: Gauge, tone: 'primary' },
+    { label: 'Acceptance Rate', value: `${Number(stats?.acceptance_rate ?? 0).toFixed(1)}%`, icon: CheckCircle2, tone: 'success' },
   ];
+  const lockReason = (assignment) => (assignment.cheating_flag_reason === 'high_code_writing_speed'
+    ? `Typing speed ${Math.round(assignment.cheating_flag_speed_wpm || 0)} WPM`
+    : ['rapid_code_insertion', 'bulk_code_insertion'].includes(assignment.cheating_flag_reason)
+      ? `Code inserted at ${(Number(assignment.cheating_flag_words_per_second) || 0).toFixed(1)} words per second`
+      : `Rule break: ${String(assignment.cheating_flag_reason || 'integrity check').replaceAll('_', ' ')}`);
 
   return (
-    <div className="space-y-7 p-4 sm:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-primary-700 dark:text-primary-300">Faculty workspace</p>
-          <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">Welcome{user?.first_name ? `, ${user.first_name}` : ''}</h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Assessment activity and student evaluation at a glance.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={() => setReloadKey((current) => current + 1)} loading={loading}>
-            <RefreshCw size={16} />Refresh
-          </Button>
-          <Button variant="primary" onClick={() => navigate('/faculty/assessments/create')}>Create assessment</Button>
-        </div>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title={`Welcome${user?.first_name ? `, ${user.first_name}` : ''}`}
+        actions={(
+          <>
+            <Button variant="outline" icon={RefreshCw} onClick={() => setReloadKey((current) => current + 1)} loading={loading}>Refresh</Button>
+            <Button variant="primary" icon={Plus} onClick={() => navigate('/faculty/assessments/create')}>Create Assessment</Button>
+          </>
+        )}
+      />
 
-      {error && <Alert type="error" title="Some dashboard data is unavailable">{error}</Alert>}
+      {error && <ErrorState message={error} onRetry={() => setReloadKey((current) => current + 1)} />}
+
+      {/* First thing to act on: students whose coding window is locked. Shown only when there are any. */}
+      {lockedAssignments.length > 0 && (
+        <Card className="space-y-4 border-rose-200 dark:border-rose-900">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-white">
+            <ShieldAlert className="h-5 w-5 text-rose-600 dark:text-rose-300" aria-hidden="true" />
+            Locked Coding Screens
+            <Badge variant="danger">{lockedAssignments.length}</Badge>
+          </h2>
+          <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+            {lockedAssignments.map((assignment) => (
+              <li key={assignment.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                <div className="min-w-0 flex-1 basis-60">
+                  <p className="truncate font-semibold text-slate-900 dark:text-white">{assignment.student_name || assignment.student_email || 'Student'}</p>
+                  <p className="truncate text-sm text-slate-600 dark:text-slate-300">{assignment.assessment_title || 'Assessment'} · {lockReason(assignment)}</p>
+                </div>
+                <Button size="sm" variant="outline" loading={unlockingAssignmentId === assignment.id} onClick={() => removeCodingLock(assignment.id)}>
+                  Remove Lock
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Faculty statistics">
-        {metrics.map((metric, index) => {
-          const Icon = metric.icon;
-          return (
-            <Card key={metric.label} className="flex items-center gap-4">
-              <span className={`rounded-xl p-3 ${metricStyles[index]}`}><Icon size={20} /></span>
-              <div>
-                <p className="text-sm text-slate-500 dark:text-slate-400">{metric.label}</p>
-                <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900 dark:text-white">{loading ? '—' : metric.value}</p>
-              </div>
-            </Card>
-          );
-        })}
+        {metrics.map((metric) => (
+          <StatCard key={metric.label} label={metric.label} value={loading ? '—' : metric.value} icon={metric.icon} tone={metric.tone} />
+        ))}
       </section>
 
       <Card className="space-y-4">
-        <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Coding locks</h2>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Review and remove coding locks across all assessments.</p>
-        </div>
-        {lockedAssignments.length ? (
-          <div className="space-y-2">
-            {lockedAssignments.map((assignment) => (
-              <div key={assignment.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 p-3 dark:border-rose-900/50 dark:bg-rose-950/20">
-                <div className="min-w-0 text-sm">
-                  <p className="font-semibold text-slate-900 dark:text-white">
-                    <ShieldAlert size={15} className="mr-1 inline text-rose-500" />
-                    {assignment.student_name || assignment.student_email || 'Student'}
-                  </p>
-                  <p className="truncate text-slate-600 dark:text-slate-300">{assignment.assessment_title || 'Assessment'}</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {assignment.cheating_flag_reason === 'high_code_writing_speed'
-                      ? `Code-writing speed: ${Math.round(assignment.cheating_flag_speed_wpm || 0)} WPM`
-                      : ['rapid_code_insertion', 'bulk_code_insertion'].includes(assignment.cheating_flag_reason)
-                        ? `Code insertion rate: ${(Number(assignment.cheating_flag_words_per_second) || 0).toFixed(1)} words/second`
-                      : `Page-level event: ${String(assignment.cheating_flag_reason || 'integrity check').replaceAll('_', ' ')}`}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  loading={unlockingAssignmentId === assignment.id}
-                  onClick={() => removeCodingLock(assignment.id)}
-                >
-                  Remove coding lock
-                </Button>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="rounded-lg bg-slate-50 px-4 py-6 text-center text-sm text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-            No active coding locks.
-          </p>
-        )}
-      </Card>
-
-      <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Recent submissions</h2>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Latest student attempts across your assessments.</p>
-          </div>
-          <Button variant="ghost" size="sm" onClick={() => navigate('/faculty/results')}>All results<ArrowRight size={15} /></Button>
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Recent Submissions</h2>
+          <Button variant="outline" size="sm" onClick={() => navigate('/faculty/results')}>View All Results<ArrowRight size={16} /></Button>
         </div>
 
-        <div className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain">
+        <div className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-slate-200 dark:border-slate-800">
           <table className="w-full min-w-[720px] text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-              <tr><th className="px-4 py-3">Student</th><th className="px-4 py-3">Assessment / question</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Verdict</th><th className="px-4 py-3">Marks</th></tr>
+            <caption className="sr-only">Five most recent student submissions</caption>
+            <thead className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <tr><th scope="col" className="px-4 py-3">Student</th><th scope="col" className="px-4 py-3">Assessment / Question</th><th scope="col" className="px-4 py-3">Status</th><th scope="col" className="px-4 py-3">Verdict</th><th scope="col" className="px-4 py-3 text-right">Marks</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {loading ? (
-                <tr><td colSpan="5" className="px-4 py-12 text-center text-slate-500">Loading recent submissions…</td></tr>
+                <tr><td colSpan="5" className="px-4 py-8"><LoadingSpinner label="Loading recent submissions…" /></td></tr>
               ) : recentSubmissions.length ? recentSubmissions.map((submission) => (
                 <tr key={submission.submission_id} className="text-slate-700 dark:text-slate-200">
-                  <td className="px-4 py-3"><p className="font-medium">{submission.student_name || 'Student'}</p><p className="text-xs text-slate-500">{submission.student_email}</p></td>
-                  <td className="px-4 py-3"><p className="font-medium">{submission.assessment_title}</p><p className="text-xs text-slate-500">Q{submission.question_order}: {submission.question_title}</p></td>
-                  <td className="px-4 py-3"><Badge className={statusStyles[submission.status] || 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'}>{submission.status_display || submission.status}</Badge></td>
-                  <td className="px-4 py-3 capitalize">{(submission.verdict_display || submission.verdict || '').replaceAll('_', ' ')}</td>
-                  <td className="px-4 py-3">{submission.marks_obtained ?? '—'}</td>
+                  <td className="max-w-[14rem] px-4 py-3"><p className="truncate font-medium">{submission.student_name || 'Student'}</p><p className="truncate text-xs text-slate-500 dark:text-slate-400">{submission.student_email}</p></td>
+                  <td className="max-w-[16rem] px-4 py-3"><p className="truncate font-medium">{submission.assessment_title}</p><p className="truncate text-xs text-slate-500 dark:text-slate-400">Q{submission.question_order}: {submission.question_title}</p></td>
+                  <td className="px-4 py-3"><Badge variant={submissionStatusVariant[submission.status] || 'primary'}>{submission.status_display || submission.status}</Badge></td>
+                  <td className="whitespace-nowrap px-4 py-3 capitalize">{(submission.verdict || '—').replaceAll('_', ' ')}</td>
+                  <td className="px-4 py-3 text-right">{submission.marks_obtained ?? '—'}</td>
                 </tr>
               )) : (
-                <tr><td colSpan="5" className="px-4 py-12 text-center text-slate-500">No submissions yet.</td></tr>
+                <tr><td colSpan="5" className="px-4 py-8 text-center text-slate-600 dark:text-slate-400">No submissions yet. They appear here as soon as students submit code.</td></tr>
               )}
             </tbody>
           </table>

@@ -243,6 +243,22 @@ class ClientEvaluationService:
                     status_code=409,
                 )
 
+            # A submission made before a coding lock may still finish; one made
+            # after the lock is refused (the lock is enforced on the server).
+            assignment = submission.assignment
+            if (
+                assignment is not None
+                and assignment.is_flagged_cheating
+                and (
+                    assignment.cheating_flagged_at is None
+                    or submission.created_at >= assignment.cheating_flagged_at
+                )
+            ):
+                raise ClientEvaluationError(
+                    "This coding window is locked for faculty review.",
+                    status_code=403,
+                )
+
             snapshot = submission.client_test_cases_snapshot or {}
             cases = snapshot.get("test_cases", [])
             if not cases:

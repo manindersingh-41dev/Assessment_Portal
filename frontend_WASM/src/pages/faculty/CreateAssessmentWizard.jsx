@@ -1,16 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, ChevronLeft, ChevronRight, Plus, Search, Trash2, Upload, Users } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, FileQuestion, Plus, Trash2, Upload, Users } from 'lucide-react';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
-import { Alert, Badge, Card, CardDescription, CardTitle } from '../../components/Common';
+import { Alert, Breadcrumbs, Card, CardTitle, EmptyState, PageHeader, SearchInput } from '../../components/Common';
+import { LoadingSpinner } from '../../components/LoadingSpinner';
 import { useNotificationStore } from '../../store/notificationStore';
 import api from '../../api/client';
 import { config } from '../../constants/config';
 import QuestionCreateModal from './QuestionCreateModal';
 import BulkQuestionImportModal from './BulkQuestionImportModal';
 
-const STEPS = ['Basic details', 'Questions', 'Settings', 'Student access', 'Review & publish'];
+const STEPS = ['Basic Details', 'Questions', 'Settings', 'Student Access', 'Review & Publish'];
 const endpoints = config.api.endpoints;
 
 const asList = (data) => {
@@ -49,7 +50,7 @@ const toDateTimeInput = (value) => {
 const formatDate = (value) => {
   if (!value) return 'Not set';
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Not set' : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? 'Not set' : date.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
 };
 
 const getErrorMessage = (error, fallback) => {
@@ -104,6 +105,8 @@ const CreateAssessmentWizard = ({ isEdit = false, assessmentId = null }) => {
     selected_questions: [],
   });
   const timerPreferenceSaveQueueRef = useRef(Promise.resolve());
+  // UI only: once a step fails validation, show the problems next to its fields.
+  const [attemptedSteps, setAttemptedSteps] = useState({});
 
   const navigate = useNavigate();
   const addNotification = useNotificationStore((state) => state.addNotification);
@@ -354,7 +357,26 @@ const CreateAssessmentWizard = ({ isEdit = false, assessmentId = null }) => {
 
   const nextStep = () => {
     if (validateStep()) setStep((current) => Math.min(current + 1, STEPS.length - 1));
+    else setAttemptedSteps((current) => ({ ...current, [step]: true }));
   };
+
+  // Plain-language field errors, shown after the person tries to continue.
+  const fieldErrors = (() => {
+    if (!attemptedSteps[step]) return {};
+    const errors = {};
+    if (step === 0 && !formData.title.trim()) errors.title = 'Enter a title for this assessment.';
+    if (step === 2) {
+      const start = new Date(formData.start_time);
+      const end = new Date(formData.end_time);
+      if (!formData.start_time || Number.isNaN(start.getTime())) errors.start_time = 'Choose when the assessment opens.';
+      if (!formData.end_time || Number.isNaN(end.getTime())) errors.end_time = 'Choose when the assessment closes.';
+      else if (!errors.start_time && end <= start) errors.end_time = 'The end time must be after the start time.';
+      if (formData.is_timed && (!Number.isInteger(Number(formData.duration_minutes)) || Number(formData.duration_minutes) < 1)) {
+        errors.duration_minutes = 'Enter a whole number of minutes, at least 1.';
+      }
+    }
+    return errors;
+  })();
 
   const payload = () => ({
     title: formData.title.trim(),
@@ -428,343 +450,384 @@ const CreateAssessmentWizard = ({ isEdit = false, assessmentId = null }) => {
     }
   };
 
+  const pageTitle = isEdit ? 'Edit Assessment' : 'Create Assessment';
+  const breadcrumbs = (
+    <Breadcrumbs
+      items={[
+        { label: 'Assessments', onClick: () => navigate('/faculty/assessments') },
+        ...(isEdit && formData.title ? [{ label: formData.title }] : []),
+        { label: isEdit ? 'Edit' : 'Create' },
+      ]}
+    />
+  );
+
   if (initialLoading) {
-    return <div className="mx-auto max-w-5xl p-6 text-center text-slate-500">Loading assessment…</div>;
+    return (
+      <div className="mx-auto max-w-6xl space-y-6">
+        <PageHeader title={pageTitle} breadcrumbs={breadcrumbs} />
+        <Card className="flex justify-center"><div className="py-8">
+          <LoadingSpinner size="lg" label="Loading assessment…" />
+        </div></Card>
+      </div>
+    );
   }
 
-  return (
-    <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
-          {isEdit ? 'Edit assessment' : 'Create assessment'}
-        </h1>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Set the schedule, choose questions, and assign students.
-        </p>
-      </div>
+  const isLastStep = step === STEPS.length - 1;
+  const reviewItems = [
+    { label: 'Title', value: formData.title || '—' },
+    { label: 'Questions', value: formData.selected_questions.length },
+    { label: 'Total Marks', value: totalMarks },
+    { label: 'Time Limit', value: formData.is_timed ? `${formData.duration_minutes} minutes` : 'No time limit after starting' },
+    { label: 'Starts', value: formatDate(formData.start_time) },
+    { label: 'Ends', value: formatDate(formData.end_time) },
+  ];
 
-      <Card className="p-3 sm:p-4">
-        <ol className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-          {STEPS.map((label, index) => (
-            <li key={label}>
-              <button
-                type="button"
-                onClick={() => index < step && setStep(index)}
-                disabled={index > step}
-                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition sm:text-sm ${
-                  index === step
-                    ? 'bg-primary-50 text-primary-700 dark:bg-primary-950/50 dark:text-primary-300'
-                    : index < step
-                      ? 'text-emerald-700 dark:text-emerald-300'
-                      : 'text-slate-400'
-                }`}
-              >
-                <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${
-                  index < step ? 'bg-emerald-100 dark:bg-emerald-900/40' : 'bg-slate-100 dark:bg-slate-800'
-                }`}>
-                  {index < step ? <Check size={14} /> : index + 1}
-                </span>
-                <span>{label}</span>
-              </button>
-            </li>
-          ))}
+  return (
+    <div className="mx-auto max-w-6xl space-y-6">
+      <PageHeader title={pageTitle} breadcrumbs={breadcrumbs} />
+
+      <Card>
+        <p className="text-sm text-slate-600 dark:text-slate-400" aria-live="polite">
+          Step {step + 1} of {STEPS.length}: <span className="font-semibold text-slate-900 dark:text-white">{STEPS[step]}</span>
+        </p>
+        <ol className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+          {STEPS.map((label, index) => {
+            const isDone = index < step;
+            const isCurrent = index === step;
+            return (
+              <li key={label} className="min-w-0">
+                <button
+                  type="button"
+                  onClick={() => isDone && setStep(index)}
+                  disabled={index > step}
+                  aria-current={isCurrent ? 'step' : undefined}
+                  className={`flex min-h-11 w-full items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors duration-150 ease-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed ${
+                    isCurrent
+                      ? 'border-primary-500 bg-primary-50 font-semibold text-primary-700 dark:bg-primary-950/50 dark:text-primary-300'
+                      : isDone
+                        ? 'border-slate-200 font-medium text-emerald-700 hover:bg-slate-50 dark:border-slate-700 dark:text-emerald-300 dark:hover:bg-slate-800'
+                        : 'border-dashed border-slate-300 text-slate-500 dark:border-slate-700 dark:text-slate-400'
+                  }`}
+                >
+                  <span
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                      isDone
+                        ? 'bg-emerald-100 dark:bg-emerald-900/40'
+                        : isCurrent
+                          ? 'bg-primary-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {isDone ? <Check size={14} /> : index + 1}
+                  </span>
+                  <span className="min-w-0 leading-tight">{label}</span>
+                  <span className="sr-only">{isDone ? '(completed)' : isCurrent ? '(current step)' : '(not started)'}</span>
+                </button>
+              </li>
+            );
+          })}
         </ol>
       </Card>
 
-      <Card className="p-5 sm:p-7">
+      <Card>
         {step === 0 && (
-          <div className="space-y-5">
-            <div>
-              <CardTitle>Basic details</CardTitle>
-              <CardDescription>Give students a clear name and context for this assessment.</CardDescription>
-            </div>
-            <Input label="Assessment title" required value={formData.title} maxLength={200}
+          <div className="space-y-4">
+            <CardTitle>Basic Details</CardTitle>
+            <Input label="Assessment Title" required value={formData.title} maxLength={200}
+              error={fieldErrors.title}
               onChange={(event) => updateField('title', event.target.value)} />
             <Input label="Description" as="textarea" rows={3} value={formData.description}
               onChange={(event) => updateField('description', event.target.value)} />
-            <Input label="Instructions for students" as="textarea" rows={4} value={formData.instructions}
+            <Input label="Instructions for Students" as="textarea" rows={4} value={formData.instructions}
+              helperText="Students see these before they start."
               onChange={(event) => updateField('instructions', event.target.value)} />
           </div>
         )}
 
         {step === 1 && (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <CardTitle>Choose questions</CardTitle>
-                <CardDescription>Choose from your question bank or create a question here, then set its assessment marks.</CardDescription>
-              </div>
-              <Badge variant="info">{formData.selected_questions.length} selected · {totalMarks} marks</Badge>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <CardTitle>Questions</CardTitle>
+              <p className="text-sm tabular-nums text-slate-600 dark:text-slate-400">
+                {formData.selected_questions.length} selected · {totalMarks} marks
+              </p>
             </div>
-            <div className="grid gap-5 lg:grid-cols-2">
-              <section className="rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+            {attemptedSteps[1] && formData.selected_questions.length === 0 && (
+              <Alert type="warning">Add at least one question to continue.</Alert>
+            )}
+            <div className="grid gap-6 lg:grid-cols-2 *:min-w-0">
+              <section className="rounded-xl border border-slate-200 p-4 dark:border-slate-700" aria-labelledby="wizard-question-bank">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="font-semibold text-slate-900 dark:text-white">Question bank</h3>
+                  <h3 id="wizard-question-bank" className="font-semibold text-slate-900 dark:text-white">Question Bank</h3>
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" variant="outline" onClick={() => setBulkImportOpen(true)} icon={Upload}>
-                      Bulk upload
+                      Upload Questions
                     </Button>
-                    <Button size="sm" variant="secondary" onClick={() => setCreateQuestionOpen(true)}>
-                      <Plus size={15} />Add new question
+                    <Button size="sm" variant="outline" onClick={() => setCreateQuestionOpen(true)} icon={Plus}>
+                      Create Question
                     </Button>
                   </div>
                 </div>
-                <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_180px]">
-                  <Input aria-label="Search questions" placeholder="Search questions…" value={questionSearch}
-                    onChange={(event) => setQuestionSearch(event.target.value)} />
+                <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_180px] *:min-w-0">
+                  <SearchInput id="wizard-question-search" label="Search questions" placeholder="Search questions"
+                    value={questionSearch} onChange={setQuestionSearch} />
                   <Input as="select" aria-label="Filter by difficulty" value={questionDifficulty}
                     onChange={(event) => setQuestionDifficulty(event.target.value)}>
-                    <option value="all">All difficulties</option>
+                    <option value="all">All Difficulties</option>
                     <option value="easy">Easy</option>
                     <option value="medium">Medium</option>
                     <option value="hard">Hard</option>
                   </Input>
                 </div>
-                <div className="max-h-96 space-y-2 overflow-y-auto">
+                <ul className="max-h-96 space-y-2 overflow-y-auto">
                   {filteredQuestions.map((question) => {
                     const selected = formData.selected_questions.some((item) => item.id === question.id);
                     return (
-                      <div key={question.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                      <li key={question.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-slate-900 dark:text-white">{question.title}</p>
-                          <p className="mt-1 text-xs capitalize text-slate-500">
+                          <p className="truncate text-sm font-medium text-slate-900 dark:text-white" title={question.title}>{question.title}</p>
+                          <p className="mt-1 text-xs capitalize text-slate-500 dark:text-slate-400">
                             {question.difficulty || 'medium'} · {question.total_marks || question.marks || 10} marks
                           </p>
                           <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
                             {question.latest_assessment?.title
-                              ? `Latest assessment: ${question.latest_assessment.title}`
-                              : 'Not used in an assessment yet'}
+                              ? `Last used in: ${question.latest_assessment.title}`
+                              : 'Not used yet'}
                           </p>
                         </div>
-                        <Button size="sm" variant={selected ? 'secondary' : 'primary'} disabled={selected}
+                        <Button size="sm" variant={selected ? 'secondary' : 'outline'} disabled={selected}
+                          icon={selected ? Check : Plus}
+                          aria-label={selected ? `${question.title} added` : `Add ${question.title}`}
                           onClick={() => addQuestion(question)}>
                           {selected ? 'Added' : 'Add'}
                         </Button>
-                      </div>
+                      </li>
                     );
                   })}
-                  {filteredQuestions.length === 0 && (
-                    <p className="py-8 text-center text-sm text-slate-500">
-                      {questionBank.length ? 'No questions match those filters.' : 'No questions found in your question bank.'}
-                    </p>
-                  )}
-                </div>
+                </ul>
+                {filteredQuestions.length === 0 && (
+                  questionBank.length ? (
+                    <EmptyState
+                      icon={FileQuestion}
+                      title={questionSearch.trim() ? `No results for "${questionSearch.trim()}"` : 'No questions match this filter'}
+                      action={(
+                        <Button size="sm" variant="outline" onClick={() => { setQuestionSearch(''); setQuestionDifficulty('all'); }}>
+                          {questionSearch.trim() ? 'Clear Search' : 'Clear Filter'}
+                        </Button>
+                      )}
+                    />
+                  ) : (
+                    <EmptyState
+                      icon={FileQuestion}
+                      title="Your question bank is empty"
+                      action={<Button size="sm" onClick={() => setCreateQuestionOpen(true)} icon={Plus}>Create Question</Button>}
+                    />
+                  )
+                )}
               </section>
 
-              <section>
-                <h3 className="mb-3 font-semibold text-slate-900 dark:text-white">Selected questions</h3>
-                <div className="max-h-[29rem] space-y-2 overflow-y-auto">
-                  {formData.selected_questions.map((question, index) => (
-                    <div key={question.id} className="flex items-center gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-                      <span className="text-xs font-semibold text-slate-400">{index + 1}.</span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-slate-900 dark:text-white">{question.title}</p>
-                        <p className="mt-1 text-xs capitalize text-slate-500">{question.difficulty}</p>
-                        <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
-                          {question.latest_assessment?.title
-                            ? `Latest assessment: ${question.latest_assessment.title}`
-                            : 'Not used in an assessment yet'}
-                        </p>
-                      </div>
-                      <label className="flex items-center gap-1 text-xs text-slate-500">
-                        <span className="sr-only">Marks for {question.title}</span>
-                        <input type="number" min="1" max="100" value={question.marks}
-                          onChange={(event) => updateQuestionMarks(question.id, event.target.value)}
-                          className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-center text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white" />
-                        marks
-                      </label>
-                      <Button size="sm" variant="ghost" aria-label={`Remove ${question.title}`} onClick={() => removeQuestion(question.id)}>
-                        <Trash2 size={15} />
-                      </Button>
-                    </div>
-                  ))}
-                  {formData.selected_questions.length === 0 && (
-                    <p className="rounded-lg border border-dashed border-slate-300 py-10 text-center text-sm text-slate-500 dark:border-slate-700">
-                      Select questions from the bank to build this assessment.
-                    </p>
-                  )}
-                </div>
+              <section aria-labelledby="wizard-selected-questions">
+                <h3 id="wizard-selected-questions" className="mb-3 font-semibold text-slate-900 dark:text-white">Selected Questions</h3>
+                {formData.selected_questions.length === 0 ? (
+                  <EmptyState icon={FileQuestion} title="No questions added yet" description="Use Add next to a question in the bank." />
+                ) : (
+                  <ol className="max-h-[29rem] space-y-2 overflow-y-auto">
+                    {formData.selected_questions.map((question, index) => (
+                      <li key={question.id} className="flex items-center gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                        <span className="text-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400">{index + 1}.</span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-slate-900 dark:text-white" title={question.title}>{question.title}</p>
+                          <p className="mt-1 text-xs capitalize text-slate-500 dark:text-slate-400">{question.difficulty}</p>
+                        </div>
+                        <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                          <span className="sr-only">Marks for {question.title}</span>
+                          <input type="number" min="1" max="100" value={question.marks}
+                            aria-invalid={question.marks < 1 || question.marks > 100 ? true : undefined}
+                            onChange={(event) => updateQuestionMarks(question.id, event.target.value)}
+                            className={`min-h-11 w-16 rounded-lg border bg-white px-2 text-center text-sm tabular-nums text-slate-900 dark:bg-slate-900 dark:text-white sm:min-h-9 ${
+                              question.marks < 1 || question.marks > 100 ? 'border-danger-500' : 'border-slate-300 dark:border-slate-700'
+                            }`} />
+                          <span aria-hidden="true">marks</span>
+                        </label>
+                        <Button size="sm" variant="ghost" icon={Trash2} aria-label={`Remove ${question.title}`} onClick={() => removeQuestion(question.id)} />
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {formData.selected_questions.some((question) => question.marks < 1 || question.marks > 100) && (
+                  <p className="mt-2 text-sm text-danger-600 dark:text-danger-400" role="alert">Each question needs between 1 and 100 marks.</p>
+                )}
               </section>
             </div>
           </div>
         )}
 
         {step === 2 && (
-          <div className="space-y-5">
-            <div>
-              <CardTitle>Schedule and settings</CardTitle>
-              <CardDescription>Set when students can start and whether their attempt has a time limit.</CardDescription>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Input label="Start date and time" type="datetime-local" required value={formData.start_time}
+          <div className="space-y-4">
+            <CardTitle>Settings</CardTitle>
+            <div className="grid gap-4 sm:grid-cols-2 *:min-w-0">
+              <Input label="Start Date and Time" type="datetime-local" required value={formData.start_time}
+                error={fieldErrors.start_time}
                 onChange={(event) => updateField('start_time', event.target.value)} />
-              <Input label="End date and time" type="datetime-local" required value={formData.end_time}
+              <Input label="End Date and Time" type="datetime-local" required value={formData.end_time}
+                error={fieldErrors.end_time}
                 onChange={(event) => updateField('end_time', event.target.value)} />
               <fieldset className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-700 sm:col-span-2">
-                <legend className="px-1 text-sm font-medium text-slate-700 dark:text-slate-200">Time limit</legend>
+                <legend className="px-1 text-sm font-medium text-slate-700 dark:text-slate-200">Time Limit</legend>
                 <label className="flex cursor-pointer items-start gap-3">
                   <input type="checkbox" checked={formData.is_timed} disabled={!timerPreferenceLoaded}
                     onChange={(event) => updateTimerPreference(event.target.checked)}
                     className="mt-0.5 h-4 w-4 rounded border-slate-300 text-primary-600 focus:ring-primary-500" />
                   <span>
-                    <span className="block text-sm font-medium text-slate-900 dark:text-white">Enforce a completion timer</span>
-                    <span className="mt-1 block text-xs text-slate-500">When off, students must start during the scheduled window, then may leave and resume later without a time limit.</span>
-                    <span className="mt-1 block text-xs text-slate-500">{timerPreferenceLoaded ? 'Your choice is saved as the default for future assessments.' : 'Loading your saved timer preference…'}</span>
+                    <span className="block text-sm font-medium text-slate-900 dark:text-white">Use a completion timer</span>
+                    <span className="mt-1 block text-xs text-slate-600 dark:text-slate-400">When off, students must start during the scheduled window, then may leave and resume later without a time limit.</span>
+                    <span className="mt-1 block text-xs text-slate-600 dark:text-slate-400">{timerPreferenceLoaded ? 'Your choice is saved as the default for future assessments.' : 'Loading your saved timer preference…'}</span>
                   </span>
                 </label>
               </fieldset>
-              <Input label="Duration (minutes)" type="number" min="1" max="480" required={formData.is_timed}
+              <Input label="Duration (Minutes)" type="number" min="1" max="480" required={formData.is_timed}
                 disabled={!formData.is_timed} value={formData.duration_minutes}
+                error={fieldErrors.duration_minutes}
                 onChange={(event) => updateField('duration_minutes', event.target.value)} />
-              <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-800">
-                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">Total marks</p>
-                <p className="mt-1 text-xl font-bold text-slate-900 dark:text-white">{totalMarks}</p>
-                <p className="mt-1 text-xs text-slate-500">Calculated from the selected question marks.</p>
+              <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">Total Marks</p>
+                <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900 dark:text-white">{totalMarks}</p>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Sum of the question marks. Maximum 1,000.</p>
               </div>
             </div>
           </div>
         )}
 
         {step === 3 && (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <CardTitle>Who can access this assessment?</CardTitle>
-                <CardDescription>By default, every registered student can see it, including students who register later.</CardDescription>
-              </div>
-              <Badge variant="info"><Users size={13} className="mr-1" />
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <CardTitle>Student Access</CardTitle>
+              <p className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400">
+                <Users size={16} aria-hidden="true" />
                 {formData.is_open_to_all_students ? 'All current and future students' : `${selectedStudents.length} selected`}
-              </Badge>
+              </p>
             </div>
             <fieldset disabled={!canEditStudents} className="grid gap-3 md:grid-cols-2">
-              <legend className="sr-only">Assessment audience</legend>
-              <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${formData.is_open_to_all_students ? 'border-primary-500 bg-primary-50 dark:bg-primary-950/30' : 'border-slate-200 dark:border-slate-700'}`}>
+              <legend className="sr-only">Who can take this assessment</legend>
+              <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition-colors duration-150 ease-out ${formData.is_open_to_all_students ? 'border-primary-500 bg-primary-50 dark:bg-primary-950/30' : 'border-slate-200 dark:border-slate-700'}`}>
                 <input type="radio" name="assessment-audience" checked={formData.is_open_to_all_students}
                   onChange={() => updateField('is_open_to_all_students', true)} className="mt-1" />
                 <span>
-                  <span className="block text-sm font-semibold">All current and future students</span>
-                  <span className="mt-1 block text-xs text-slate-500">Any student can see and start this assessment after it is published.</span>
+                  <span className="block text-sm font-semibold text-slate-900 dark:text-white">All current and future students</span>
+                  <span className="mt-1 block text-xs text-slate-600 dark:text-slate-400">Any student, including those who register later, can start it once published.</span>
                 </span>
               </label>
-              <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${!formData.is_open_to_all_students ? 'border-primary-500 bg-primary-50 dark:bg-primary-950/30' : 'border-slate-200 dark:border-slate-700'}`}>
+              <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition-colors duration-150 ease-out ${!formData.is_open_to_all_students ? 'border-primary-500 bg-primary-50 dark:bg-primary-950/30' : 'border-slate-200 dark:border-slate-700'}`}>
                 <input type="radio" name="assessment-audience" checked={!formData.is_open_to_all_students}
                   onChange={() => updateField('is_open_to_all_students', false)} className="mt-1" />
                 <span>
-                  <span className="block text-sm font-semibold">Selected students only</span>
-                  <span className="mt-1 block text-xs text-slate-500">Choose registered students below. Later registrations will not be included.</span>
+                  <span className="block text-sm font-semibold text-slate-900 dark:text-white">Selected students only</span>
+                  <span className="mt-1 block text-xs text-slate-600 dark:text-slate-400">Choose students below. Students who register later are not included.</span>
                 </span>
               </label>
             </fieldset>
-            {formData.is_open_to_all_students && (
-              <Alert type="info">All students can find this assessment in their dashboard. New registrations will receive access automatically.</Alert>
-            )}
             {!formData.is_open_to_all_students && studentsUnavailable && (
-              <Alert type="warning" title="Student directory unavailable">
-                The student list could not be loaded. Try again before publishing a student-specific assessment.
+              <Alert type="warning" title="Student list unavailable">
+                The student list could not be loaded. Reload the page before publishing for selected students.
               </Alert>
             )}
             {!formData.is_open_to_all_students && isEdit && (assessment?.is_published || assessment?.published_at) && (
               <Alert type="info">
-                Existing assignments remain in place. You can add students here; unchecking a student does not revoke an existing assignment.
+                Students already assigned keep their access. You can add students here; unticking a student does not remove their access.
               </Alert>
             )}
             {!canEditStudents && (
-              <Alert type="info">Student assignments are managed through the assignment endpoint.</Alert>
+              <Alert type="info">Who can take this assessment can't be changed after it is published.</Alert>
+            )}
+            {attemptedSteps[3] && canEditStudents && !formData.is_open_to_all_students && selectedStudents.length === 0 && (
+              <Alert type="warning">Select at least one student, or choose All current and future students.</Alert>
             )}
             {!formData.is_open_to_all_students && (
               <>
-                <div className="flex flex-col gap-3 sm:flex-row">
-                  <div className="relative flex-1">
-                    <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <Input aria-label="Search students" placeholder="Search by name or email…" value={studentSearch}
-                      className="pl-9" onChange={(event) => setStudentSearch(event.target.value)} />
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                  <SearchInput id="wizard-student-search" label="Search students" placeholder="Search by name or email"
+                    className="flex-1" value={studentSearch} onChange={setStudentSearch} />
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" onClick={() => setSelectedStudents([])} disabled={selectedStudents.length === 0}>Clear Selection</Button>
+                    <Button variant="outline" onClick={() => setSelectedStudents(students.map((student) => student.id))}
+                      disabled={students.length === 0}>Select All</Button>
                   </div>
-                  <Button variant="secondary" onClick={() => setSelectedStudents(students.map((student) => student.id))}
-                    disabled={students.length === 0}>Select all</Button>
-                  <Button variant="ghost" onClick={() => setSelectedStudents([])} disabled={selectedStudents.length === 0}>Clear</Button>
                 </div>
-                <div className="max-h-80 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700">
-                  {filteredStudents.map((student) => (
-                    <label key={student.id} className="flex cursor-pointer items-center gap-3 border-b border-slate-100 p-3 last:border-0 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/60">
-                      <input type="checkbox" checked={selectedStudents.includes(student.id)} onChange={() => toggleStudent(student.id)}
-                        className="h-4 w-4 rounded border-slate-300 text-primary-600 focus:ring-primary-500" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-slate-900 dark:text-white">
-                          {[student.first_name, student.last_name].filter(Boolean).join(' ') || student.email}
+                {filteredStudents.length === 0 ? (
+                  students.length ? (
+                    <EmptyState
+                      icon={Users}
+                      title={`No results for "${studentSearch.trim()}"`}
+                      action={<Button size="sm" variant="outline" onClick={() => setStudentSearch('')}>Clear Search</Button>}
+                    />
+                  ) : (
+                    <EmptyState icon={Users} title="No students to assign yet" description="Students appear here after they register." />
+                  )
+                ) : (
+                  <div className="max-h-80 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                    {filteredStudents.map((student) => (
+                      <label key={student.id} className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-slate-100 p-3 last:border-0 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/60">
+                        <input type="checkbox" checked={selectedStudents.includes(student.id)} onChange={() => toggleStudent(student.id)}
+                          className="h-4 w-4 rounded border-slate-300 text-primary-600 focus:ring-primary-500" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-slate-900 dark:text-white">
+                            {[student.first_name, student.last_name].filter(Boolean).join(' ') || student.email}
+                          </span>
+                          <span className="block truncate text-xs text-slate-600 dark:text-slate-400">{student.email}</span>
                         </span>
-                        <span className="block truncate text-xs text-slate-500">{student.email}</span>
-                      </span>
-                    </label>
-                  ))}
-                  {filteredStudents.length === 0 && (
-                    <p className="p-8 text-center text-sm text-slate-500">
-                      {students.length ? 'No students match that search.' : 'No students are available to assign.'}
-                    </p>
-                  )}
-                </div>
+                      </label>
+                    ))}
+                  </div>
+                )}
               </>
             )}
           </div>
         )}
 
         {step === 4 && (
-          <div className="space-y-5">
-            <div>
-              <CardTitle>Review and publish</CardTitle>
-              <CardDescription>Confirm the assessment details before making it available.</CardDescription>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <div className="rounded-lg bg-slate-50 p-4 dark:bg-slate-800">
-                <p className="text-xs text-slate-500">Title</p><p className="mt-1 font-semibold">{formData.title || 'Untitled'}</p>
-              </div>
-              <div className="rounded-lg bg-slate-50 p-4 dark:bg-slate-800">
-                <p className="text-xs text-slate-500">Questions</p><p className="mt-1 font-semibold">{formData.selected_questions.length}</p>
-              </div>
-              <div className="rounded-lg bg-slate-50 p-4 dark:bg-slate-800">
-                <p className="text-xs text-slate-500">Total marks</p><p className="mt-1 font-semibold">{totalMarks}</p>
-              </div>
-              <div className="rounded-lg bg-slate-50 p-4 dark:bg-slate-800">
-                <p className="text-xs text-slate-500">Time limit</p><p className="mt-1 font-semibold">{formData.is_timed ? `${formData.duration_minutes} minutes` : 'No time limit after starting'}</p>
-              </div>
-              <div className="rounded-lg bg-slate-50 p-4 dark:bg-slate-800">
-                <p className="text-xs text-slate-500">Starts</p><p className="mt-1 font-semibold">{formatDate(formData.start_time)}</p>
-              </div>
-              <div className="rounded-lg bg-slate-50 p-4 dark:bg-slate-800">
-                <p className="text-xs text-slate-500">Ends</p><p className="mt-1 font-semibold">{formatDate(formData.end_time)}</p>
-              </div>
-            </div>
-            <div className="rounded-lg border border-slate-200 p-4 dark:border-slate-700">
-              <p className="text-sm font-semibold">
-                {formData.is_open_to_all_students ? 'Access: all current and future students' : `Students to assign: ${selectedStudents.length}`}
-              </p>
-              <p className="mt-1 text-sm text-slate-500">
-                {formData.is_open_to_all_students
-                  ? 'Every registered student can see this assessment after publication, including students who register later.'
-                  : 'The assessment will be published only for the selected students.'}
+          <div className="space-y-4">
+            <CardTitle>Review &amp; Publish</CardTitle>
+            <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 *:min-w-0">
+              {reviewItems.map((item) => (
+                <div key={item.label} className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                  <dt className="text-xs text-slate-600 dark:text-slate-400">{item.label}</dt>
+                  <dd className="mt-1 break-words font-semibold tabular-nums text-slate-900 dark:text-white">{item.value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+              <p className="text-xs text-slate-600 dark:text-slate-400">Student Access</p>
+              <p className="mt-1 font-semibold text-slate-900 dark:text-white">
+                {formData.is_open_to_all_students ? 'All current and future students' : `${selectedStudents.length} selected students`}
               </p>
             </div>
-            <div>
-              <h3 className="mb-2 text-sm font-semibold">Question order</h3>
-              <ol className="space-y-2">
+            <section aria-labelledby="wizard-review-questions">
+              <h3 id="wizard-review-questions" className="mb-2 text-sm font-semibold text-slate-900 dark:text-white">Question Order</h3>
+              <ol className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-700">
                 {formData.selected_questions.map((question, index) => (
-                  <li key={question.id} className="flex justify-between gap-4 rounded-lg bg-slate-50 px-3 py-2 text-sm dark:bg-slate-800">
-                    <span>{index + 1}. {question.title}</span><span className="shrink-0 text-slate-500">{question.marks} marks</span>
+                  <li key={question.id} className="flex justify-between gap-4 px-3 py-2 text-sm">
+                    <span className="min-w-0 truncate text-slate-900 dark:text-white" title={question.title}>{index + 1}. {question.title}</span>
+                    <span className="shrink-0 tabular-nums text-slate-600 dark:text-slate-400">{question.marks} marks</span>
                   </li>
                 ))}
               </ol>
-            </div>
+            </section>
           </div>
         )}
 
-        <div className="mt-8 flex flex-wrap justify-between gap-3 border-t border-slate-100 pt-5 dark:border-slate-800">
-          <Button variant="secondary" onClick={() => step === 0 ? navigate('/faculty/assessments') : setStep((current) => current - 1)}>
-            <ChevronLeft size={16} />{step === 0 ? 'Cancel' : 'Back'}
+        <div className="mt-6 flex flex-wrap justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <Button variant="outline" icon={step === 0 ? undefined : ChevronLeft}
+            onClick={() => step === 0 ? navigate('/faculty/assessments') : setStep((current) => current - 1)}>
+            {step === 0 ? 'Cancel' : 'Go Back'}
           </Button>
-          {step < STEPS.length - 1 ? (
-            <Button onClick={nextStep}>Continue<ChevronRight size={16} /></Button>
+          {!isLastStep ? (
+            <Button onClick={nextStep}>Continue to {STEPS[step + 1]}<ChevronRight size={16} aria-hidden="true" /></Button>
           ) : (
             <Button onClick={handleSubmit} loading={loading}>
-              {isEdit && assessment?.is_published ? 'Save changes' : 'Publish assessment'}
+              {loading
+                ? (isEdit && assessment?.is_published ? 'Saving…' : 'Publishing…')
+                : (isEdit && assessment?.is_published ? 'Save Changes' : 'Publish Assessment')}
             </Button>
           )}
         </div>

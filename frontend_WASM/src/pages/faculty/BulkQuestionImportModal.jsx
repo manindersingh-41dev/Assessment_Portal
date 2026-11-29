@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, FileJson, Plus, Upload } from 'lucide-react';
-import { Alert, CardDescription } from '../../components/Common';
+import { Alert, Badge } from '../../components/Common';
 import { Button } from '../../components/Button';
 import { Modal } from '../../components/Modal';
 import api from '../../api/client';
@@ -187,75 +187,78 @@ const BulkQuestionImportModal = ({
     <Modal
       isOpen={isOpen}
       onClose={() => !loading && onClose()}
-      title="Bulk import questions"
+      title="Import Questions"
       size="2xl"
       footer={(
         <>
-          <Button variant="secondary" disabled={loading} onClick={onClose}>Cancel</Button>
+          <Button variant="outline" disabled={loading} onClick={onClose}>Cancel</Button>
           {existingQuestionsToAdd.length > 0 && (
             <Button icon={Plus} variant="success" disabled={loading} onClick={() => {
               onAddExisting(existingQuestionsToAdd);
               if (!questionsToImport.length) onClose();
             }}>
-              Add {existingQuestionsToAdd.length} existing to assessment
+              Add {existingQuestionsToAdd.length} Existing to Assessment
             </Button>
           )}
           {questionsToImport.length > 0 && (
             <Button icon={Upload} loading={loading} disabled={loading} onClick={importQuestions}>
-              Import {questionsToImport.length} new question{questionsToImport.length === 1 ? '' : 's'}
+              {loading ? 'Importing…' : `Import ${questionsToImport.length} New Question${questionsToImport.length === 1 ? '' : 's'}`}
             </Button>
           )}
         </>
       )}
     >
-      <div className="space-y-5">
-        <div>
-          <CardDescription>
-            Upload one JSON file. Each question contains its own <code>test_cases</code> array, so questions can have different numbers of cases. Every question needs at least one sample case, and its test-case marks must add up to <code>total_marks</code>. The entire file is validated before any questions are saved.
-          </CardDescription>
-        </div>
+      <div className="space-y-4">
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Upload one JSON file. Each question needs at least one sample test case, and its test case marks must add up to its total marks. Nothing is saved unless the whole file is valid.
+        </p>
 
-        {error && <Alert type="error" title="Import not completed"><pre className="max-h-40 overflow-auto whitespace-pre-wrap text-sm">{error}</pre></Alert>}
+        {error && (
+          <Alert type="error" title="Questions were not imported">
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-sans text-sm">{error}</pre>
+            <p className="mt-2">Fix the file and choose it again.</p>
+          </Alert>
+        )}
 
         {matchedImportRows.length > 0 && (
-          <Alert type="info" title="Questions already in your bank">
-            {matchedImportRows.length} uploaded question{matchedImportRows.length === 1 ? ' matches' : 's match'} existing bank content. Add those to the assessment without creating duplicate bank entries.
-            {existingQuestionsToAdd.length === 0 && ' All matching questions are already selected in this assessment.'}
+          <Alert type="info" title="Some questions are already in your bank">
+            {matchedImportRows.length} question{matchedImportRows.length === 1 ? ' is' : 's are'} already in your question bank and will not be created again.
+            {existingQuestionsToAdd.length > 0 ? ' You can add them to this assessment instead.' : ' They are already in this assessment.'}
           </Alert>
         )}
 
         <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-100 dark:hover:bg-slate-800">
-            <FileJson size={16} aria-hidden="true" />Choose JSON file
+          <label className={`inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-800 focus-within:ring-2 focus-within:ring-primary-500 dark:border-slate-700 dark:text-slate-100 ${loading ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
+            <FileJson className="h-4 w-4" aria-hidden="true" />Choose JSON File
             <input className="sr-only" type="file" accept=".json,application/json" onChange={handleFileChange} disabled={loading} />
           </label>
-          <Button variant="ghost" icon={Download} onClick={downloadTemplate}>Download example template</Button>
-          {fileName && <span className="text-sm text-slate-500">{fileName}</span>}
+          <Button variant="ghost" icon={Download} onClick={downloadTemplate}>Download Template</Button>
+          {fileName && <span className="min-w-0 max-w-xs truncate text-sm text-slate-600 dark:text-slate-400" title={fileName}>{fileName}</span>}
         </div>
 
         {questions.length > 0 ? (
           <section className="rounded-xl border border-slate-200 dark:border-slate-700" aria-live="polite">
             <div className="flex flex-wrap justify-between gap-2 border-b border-slate-200 px-4 py-3 text-sm dark:border-slate-700">
-              <strong>{questions.length} questions ready</strong>
-              <span className="text-slate-500">{testCaseCount} test cases total</span>
+              <strong className="text-slate-900 dark:text-white">{questions.length} {questions.length === 1 ? 'question' : 'questions'} ready</strong>
+              <span className="tabular-nums text-slate-600 dark:text-slate-400">{testCaseCount} test cases in total</span>
             </div>
             <ol className="max-h-60 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
               {questions.map((question, index) => (
                 <li key={`${question.title || 'question'}-${index}`} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
-                  <span className="min-w-0 truncate font-medium text-slate-800 dark:text-slate-200">{question.title || `Question ${index + 1}`}</span>
-                  <span className="flex shrink-0 items-center gap-2 text-xs text-slate-500">
+                  <span className="min-w-0 truncate font-medium text-slate-800 dark:text-slate-200" title={question.title}>{question.title || `Question ${index + 1}`}</span>
+                  <span className="flex shrink-0 items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
                     {bankQuestionsByFingerprint.has(questionFingerprint(question)) && (
-                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">Already in bank</span>
+                      <Badge variant="success">Already in Bank</Badge>
                     )}
-                    {Array.isArray(question.test_cases) ? question.test_cases.length : 0} test cases
+                    <span className="tabular-nums">{Array.isArray(question.test_cases) ? question.test_cases.length : 0} test cases</span>
                   </span>
                 </li>
               ))}
             </ol>
           </section>
         ) : (
-          <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-            The template includes two example questions with different test-case counts. Replace the examples with your question data and keep at least one sample case per question.
+          <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            No file chosen yet. Not sure of the format? Download the template: it has two example questions you can replace with your own.
           </p>
         )}
       </div>

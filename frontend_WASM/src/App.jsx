@@ -1,12 +1,13 @@
 /** Application route tree. */
 
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { useAuthStore } from './store/authStore.js';
 import { useThemeStore } from './store/themeStore.js';
 import ToastContainer from './components/Toast.jsx';
 import MobileOSBlocked, { isMobileOSBlocked } from './components/MobileOSBlocked.jsx';
 import ProtectedRoute from './utils/ProtectedRoute.jsx';
+import LoadingSpinner from './components/LoadingSpinner.jsx';
 
 import AuthLayout from './layouts/AuthLayout.jsx';
 import AppLayout from './layouts/AppLayout.jsx';
@@ -18,24 +19,26 @@ import RegisterPage from './pages/RegisterPage.jsx';
 import VerifyOTPPage from './pages/VerifyOTPPage.jsx';
 import ForgotPasswordPage from './pages/ForgotPasswordPage.jsx';
 import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
-
-import StudentDashboard from './pages/student/StudentDashboard.jsx';
-import StudentSubmissionsPage from './pages/student/StudentSubmissionsPage.jsx';
-import StudentResultsPage from './pages/student/StudentResultsPage.jsx';
-import StudentAssessmentDetailsPage from './pages/student/StudentAssessmentDetailsPage.jsx';
-import AssessmentAttemptPage from './pages/student/AssessmentAttemptPage.jsx';
-
-import FacultyDashboard from './pages/faculty/FacultyDashboard.jsx';
-import QuestionBankPage from './pages/faculty/QuestionBankPage.jsx';
-import CreateQuestionPage from './pages/faculty/CreateQuestionPage.jsx';
-import AssessmentsPage from './pages/faculty/AssessmentsPage.jsx';
-import AssessmentDetailsPage from './pages/faculty/AssessmentDetailsPage.jsx';
-import CreateAssessmentPage from './pages/faculty/CreateAssessmentPage.jsx';
-import AssessmentEditPage from './pages/faculty/AssessmentEditPage.jsx';
-import ResultsPage from './pages/faculty/ResultsPage.jsx';
-import StudentAccessPage from './pages/faculty/StudentAccessPage.jsx';
-import FacultyProfilePage from './pages/faculty/FacultyProfilePage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
+
+// Pages after sign-in load on demand, so the sign-in screen stays small and
+// the code editor (Monaco) only downloads when an assessment is opened.
+const StudentDashboard = lazy(() => import('./pages/student/StudentDashboard.jsx'));
+const StudentSubmissionsPage = lazy(() => import('./pages/student/StudentSubmissionsPage.jsx'));
+const StudentResultsPage = lazy(() => import('./pages/student/StudentResultsPage.jsx'));
+const StudentAssessmentDetailsPage = lazy(() => import('./pages/student/StudentAssessmentDetailsPage.jsx'));
+const AssessmentAttemptPage = lazy(() => import('./pages/student/AssessmentAttemptPage.jsx'));
+
+const FacultyDashboard = lazy(() => import('./pages/faculty/FacultyDashboard.jsx'));
+const QuestionBankPage = lazy(() => import('./pages/faculty/QuestionBankPage.jsx'));
+const CreateQuestionPage = lazy(() => import('./pages/faculty/CreateQuestionPage.jsx'));
+const AssessmentsPage = lazy(() => import('./pages/faculty/AssessmentsPage.jsx'));
+const AssessmentDetailsPage = lazy(() => import('./pages/faculty/AssessmentDetailsPage.jsx'));
+const CreateAssessmentPage = lazy(() => import('./pages/faculty/CreateAssessmentPage.jsx'));
+const AssessmentEditPage = lazy(() => import('./pages/faculty/AssessmentEditPage.jsx'));
+const ResultsPage = lazy(() => import('./pages/faculty/ResultsPage.jsx'));
+const StudentAccessPage = lazy(() => import('./pages/faculty/StudentAccessPage.jsx'));
+const FacultyProfilePage = lazy(() => import('./pages/faculty/FacultyProfilePage.jsx'));
 
 export function App() {
   useEffect(() => {
@@ -49,6 +52,7 @@ export function App() {
   return (
     <>
       <BrowserRouter>
+        <Suspense fallback={<LoadingSpinner size="lg" fullScreen label="Loading page…" />}>
         <Routes>
           <Route path="/" element={<Navigate to="/login" replace />} />
 
@@ -96,6 +100,7 @@ export function App() {
 
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
       <ToastContainer />
     </>

@@ -26,6 +26,9 @@ const CodeEditor = ({
       isTrusted: Boolean(keyboardEvent.isTrusted),
       repeat: Boolean(keyboardEvent.repeat),
       key: keyboardEvent.key,
+      ctrlKey: Boolean(keyboardEvent.ctrlKey),
+      metaKey: Boolean(keyboardEvent.metaKey),
+      altKey: Boolean(keyboardEvent.altKey),
       isPrintable: typeof keyboardEvent.key === 'string'
         && keyboardEvent.key.length === 1
         && !keyboardEvent.ctrlKey
@@ -43,13 +46,51 @@ const CodeEditor = ({
     return metadata;
   };
 
+  // The parent may reject a change (for example text that did not come from a
+  // real key press). Put the accepted code back so the screen always matches
+  // what is saved; setValue also clears undo, so the rejected text cannot be
+  // brought back with Ctrl+Z.
+  const editorRef = useRef(null);
+  const acceptedCodeRef = useRef(code);
+  acceptedCodeRef.current = code;
+  const revertingRef = useRef(false);
+  const revertPendingRef = useRef(false);
+
+  const scheduleRevert = () => {
+    if (revertPendingRef.current) return;
+    revertPendingRef.current = true;
+    window.setTimeout(() => {
+      revertPendingRef.current = false;
+      const editor = editorRef.current;
+      const model = editor?.getModel?.();
+      if (!model) return;
+      const accepted = acceptedCodeRef.current ?? '';
+      if (model.getValue() === accepted) return;
+      const position = editor.getPosition();
+      revertingRef.current = true;
+      try {
+        model.setValue(accepted);
+      } finally {
+        revertingRef.current = false;
+      }
+      if (position) editor.setPosition(model.validatePosition(position));
+    }, 0);
+  };
+
   const handleEditorChange = (value) => {
-    onChange?.(value ?? '', consumeInputMetadata());
+    if (revertingRef.current) return;
+    if (revertPendingRef.current) {
+      // Ignore further changes until the rejected text has been removed.
+      consumeInputMetadata();
+      return;
+    }
+    const accepted = onChange?.(value ?? '', consumeInputMetadata());
+    if (accepted === false) scheduleRevert();
   };
 
   return (
     <div
-      className={`relative h-full w-full overflow-hidden rounded-md border border-gray-200 dark:border-gray-700 ${className}`}
+      className={`relative h-full w-full select-text overflow-hidden rounded-md border border-gray-200 dark:border-gray-700 ${className}`}
       onKeyDownCapture={captureKeydown}
     >
       {!editorReady && (
@@ -71,7 +112,10 @@ const CodeEditor = ({
         value={code}
         theme={isDarkMode ? 'vs-dark' : 'light'}
         onChange={handleEditorChange}
-        onMount={() => setEditorReady(true)}
+        onMount={(editor) => {
+          editorRef.current = editor;
+          setEditorReady(true);
+        }}
         options={{
           readOnly,
           ariaLabel,

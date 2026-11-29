@@ -6,8 +6,10 @@ import {
   BarChart3,
   BookOpen,
   CalendarClock,
+  CheckCircle2,
   ClipboardCheck,
   Code2,
+  FileCode2,
   GraduationCap,
   LayoutDashboard,
   Users,
@@ -16,31 +18,46 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore.js';
 
+// Each role gets its own grouped menu (one icon set: lucide).
 const studentNavigation = [
-  { label: 'Dashboard', icon: LayoutDashboard, path: '/student/dashboard' },
-  { label: 'My assessments', icon: ClipboardCheck, path: '/student/assessments' },
-  { label: 'Active assessments', icon: Code2, path: '/student/assessments/active' },
-  { label: 'Upcoming assessments', icon: CalendarClock, path: '/student/assessments/upcoming' },
-  { label: 'Completed assessments', icon: BookOpen, path: '/student/assessments/completed' },
-  { label: 'My submissions', icon: Code2, path: '/student/submissions' },
-  { label: 'My results', icon: BarChart3, path: '/student/results' },
-  { label: 'Profile', icon: UserRound, path: '/student/profile' },
+  { items: [{ label: 'Dashboard', icon: LayoutDashboard, path: '/student/dashboard' }] },
+  {
+    heading: 'Assessments',
+    items: [
+      { label: 'All Assessments', icon: ClipboardCheck, path: '/student/assessments' },
+      { label: 'Active', icon: Code2, path: '/student/assessments/active' },
+      { label: 'Upcoming', icon: CalendarClock, path: '/student/assessments/upcoming' },
+      { label: 'Completed', icon: CheckCircle2, path: '/student/assessments/completed' },
+    ],
+  },
+  {
+    heading: 'My Work',
+    items: [
+      { label: 'Submissions', icon: FileCode2, path: '/student/submissions' },
+      { label: 'Results', icon: BarChart3, path: '/student/results' },
+    ],
+  },
+  { heading: 'Account', items: [{ label: 'Profile', icon: UserRound, path: '/student/profile' }] },
 ];
 
 const facultyNavigation = [
-  { label: 'Dashboard', icon: LayoutDashboard, path: '/faculty/dashboard' },
-  { label: 'Question bank', icon: BookOpen, path: '/faculty/questions' },
-  { label: 'Assessments', icon: ClipboardCheck, path: '/faculty/assessments' },
-  { label: 'Results', icon: BarChart3, path: '/faculty/results' },
-  { label: 'Students', icon: Users, path: '/faculty/students' },
-  { label: 'Profile', icon: UserRound, path: '/faculty/profile' },
+  { items: [{ label: 'Dashboard', icon: LayoutDashboard, path: '/faculty/dashboard' }] },
+  {
+    heading: 'Teaching',
+    items: [
+      { label: 'Question Bank', icon: BookOpen, path: '/faculty/questions' },
+      { label: 'Assessments', icon: ClipboardCheck, path: '/faculty/assessments' },
+    ],
+  },
+  {
+    heading: 'Review',
+    items: [
+      { label: 'Results', icon: BarChart3, path: '/faculty/results' },
+      { label: 'Students', icon: Users, path: '/faculty/students' },
+    ],
+  },
+  { heading: 'Account', items: [{ label: 'Profile', icon: UserRound, path: '/faculty/profile' }] },
 ];
-
-const getInitials = (user) => {
-  const first = user?.first_name?.trim()?.[0] || user?.email?.trim()?.[0] || 'U';
-  const last = user?.last_name?.trim()?.[0] || '';
-  return `${first}${last}`.toUpperCase();
-};
 
 export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
   const user = useAuthStore((state) => state.user);
@@ -50,8 +67,7 @@ export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
   const closeButtonRef = useRef(null);
   const isFaculty = user?.role === 'faculty';
   const navigation = isFaculty ? facultyNavigation : studentNavigation;
-  const workspaceLabel = isFaculty ? 'Faculty workspace' : 'Student workspace';
-  const displayName = user?.full_name || [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.email || 'Account';
+  const workspaceLabel = isFaculty ? 'Faculty pages' : 'Student pages';
 
   useEffect(() => {
     const media = window.matchMedia('(min-width: 768px)');
@@ -128,53 +144,46 @@ export const Sidebar = ({ isOpen = false, onClose = () => {} }) => {
             </span>
             <div>
               <p className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">Geeta University</p>
-              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Assessment portal</p>
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Assessment Portal</p>
             </div>
           </div>
           <button
             ref={closeButtonRef}
             type="button"
             onClick={onClose}
-            className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-slate-300 dark:hover:bg-slate-800 md:hidden"
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-slate-300 dark:hover:bg-slate-800 md:hidden"
             aria-label="Close navigation menu"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="shrink-0 px-5 pb-2 pt-5">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400 dark:text-slate-500">{workspaceLabel}</p>
-        </div>
-        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-5" aria-label="Workspace pages">
-          {navigation.map(({ label, icon: Icon, path }) => (
-            <NavLink
-              key={path}
-              to={path}
-              end
-              onClick={onClose}
-              className={({ isActive }) => `group flex min-h-10 items-center gap-3 rounded-lg px-3.5 py-2 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 ${isActive ? 'bg-primary-50 font-semibold text-primary-700 dark:bg-primary-950/60 dark:text-primary-300' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'}`}
-            >
-              {({ isActive }) => (
-                <>
-                  <Icon className={`h-[18px] w-[18px] shrink-0 ${isActive ? 'text-primary-600 dark:text-primary-300' : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-200'}`} aria-hidden="true" />
-                  <span>{label}</span>
-                </>
+        {/* The signed-in name and role live in the header's account menu, so they are not repeated here. */}
+        <nav className="min-h-0 flex-1 space-y-6 overflow-y-auto px-3 py-4" aria-label={workspaceLabel}>
+          {navigation.map((group, groupIndex) => (
+            <div key={group.heading || `group-${groupIndex}`} className="space-y-1">
+              {group.heading && (
+                <p className="px-3 pb-1 text-xs font-semibold text-slate-500 dark:text-slate-400">{group.heading}</p>
               )}
-            </NavLink>
+              {group.items.map(({ label, icon: Icon, path }) => (
+                <NavLink
+                  key={path}
+                  to={path}
+                  end
+                  onClick={onClose}
+                  className={({ isActive }) => `group flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors duration-150 ease-out focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 ${isActive ? 'bg-primary-50 font-semibold text-primary-700 dark:bg-primary-950/60 dark:text-primary-300' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'}`}
+                >
+                  {({ isActive }) => (
+                    <>
+                      <Icon className={`h-5 w-5 shrink-0 ${isActive ? 'text-primary-600 dark:text-primary-300' : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-200'}`} aria-hidden="true" />
+                      <span className="truncate">{label}</span>
+                    </>
+                  )}
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
-
-        <div className="shrink-0 border-t border-slate-100 p-4 dark:border-slate-800">
-          <div className="flex min-w-0 items-center gap-3 rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/70">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-xs font-bold text-primary-700 shadow-sm dark:bg-slate-700 dark:text-primary-200" aria-hidden="true">
-              {getInitials(user)}
-            </span>
-            <div className="min-w-0">
-              <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">{displayName}</p>
-              <p className="truncate text-[11px] capitalize text-slate-500 dark:text-slate-400">{user?.role || 'Account'}</p>
-            </div>
-          </div>
-        </div>
       </aside>
     </>
   );

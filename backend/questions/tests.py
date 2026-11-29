@@ -387,8 +387,12 @@ class QuestionAPITests(APITestCase):
             order=1
         )
 
-        response = self.client.post(
-            f'/api/questions/questions/{question.id}/publish/'
+        # The dedicated publish route was removed; status is changed through
+        # the question detail endpoint.
+        response = self.client.patch(
+            f'/api/questions/questions/{question.id}/',
+            {'status': Question.Status.ACTIVE},
+            format='json',
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -409,8 +413,12 @@ class QuestionAPITests(APITestCase):
             created_by=self.faculty
         )
 
-        response = self.client.post(
-            f'/api/questions/questions/{question.id}/archive/'
+        # The dedicated archive route was removed; status is changed through
+        # the question detail endpoint.
+        response = self.client.patch(
+            f'/api/questions/questions/{question.id}/',
+            {'status': Question.Status.ARCHIVED},
+            format='json',
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -596,7 +604,7 @@ class TestCaseAPITests(APITestCase):
             question=self.question,
             input='2',
             expected_output='2',
-            marks=0,  # This is for illustration; ideally wouldn't be 0
+            marks=1,  # test_case_marks_positive requires marks >= 1
             order=2
         )
 

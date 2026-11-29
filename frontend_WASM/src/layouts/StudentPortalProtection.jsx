@@ -9,14 +9,23 @@ const StudentPortalProtection = () => {
       const modifier = event.ctrlKey || event.metaKey;
       const inspectShortcut = modifier && event.shiftKey && ['i', 'j', 'c', 'k', 'm', 'p'].includes(key);
       const macInspectShortcut = event.metaKey && event.altKey && ['i', 'j', 'c'].includes(key);
+      // View source: Ctrl/Cmd+U, and Cmd+Option+U in Chrome on macOS. It is
+      // blocked everywhere and counts as a warning during an assessment attempt.
+      const viewSourceShortcut = (modifier && key === 'u');
+      // Print and save page are blocked silently.
+      const printOrSaveShortcut = modifier && !event.shiftKey && !event.altKey && ['p', 's'].includes(key);
       const blocked = key === 'f12'
-        || (modifier && key === 'u')
+        || viewSourceShortcut
+        || printOrSaveShortcut
         || inspectShortcut
         || macInspectShortcut;
 
       if (blocked) {
         event.preventDefault();
         event.stopImmediatePropagation();
+      }
+      if (viewSourceShortcut && !event.repeat) {
+        window.dispatchEvent(new CustomEvent('portal:view-source-attempt'));
       }
     };
 

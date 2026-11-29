@@ -4,6 +4,7 @@ import uuid
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken
@@ -28,6 +29,12 @@ def issue_session_refresh_token(user):
             locked_user.active_session_id = uuid.uuid4()
             locked_user.save(update_fields=["active_session_id", "updated_at"])
             user.active_session_id = locked_user.active_session_id
+
+    # Every sign-in path issues tokens here, so record the sign-in time here
+    # (the faculty Students page shows it as "Last login").
+    now = timezone.now()
+    User.objects.filter(pk=user.pk).update(last_login=now)
+    user.last_login = now
 
     refresh = RefreshToken.for_user(user)
     if user.role == User.ROLE_STUDENT:

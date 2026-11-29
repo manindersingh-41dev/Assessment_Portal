@@ -19,6 +19,9 @@ class AssessmentAnswerDraft(UUIDModel, TimeStampedModel):
         related_name="answer_drafts",
     )
     source_code = models.TextField()
+    # Increases on every save; a save based on an older revision is refused so a
+    # stale tab or window cannot overwrite newer code.
+    revision = models.PositiveIntegerField(default=0)
 
     class Meta:
         constraints = [

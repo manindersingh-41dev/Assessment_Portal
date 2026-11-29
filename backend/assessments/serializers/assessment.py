@@ -373,7 +373,7 @@ class AssessmentAnswerDraftSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AssessmentAnswerDraft
-        fields = ["question_id", "source_code", "updated_at"]
+        fields = ["question_id", "source_code", "revision", "updated_at"]
         read_only_fields = fields
 
 
@@ -382,6 +382,9 @@ class AssessmentAnswerDraftWriteSerializer(serializers.Serializer):
 
     question_id = serializers.UUIDField()
     source_code = serializers.CharField(max_length=100000, allow_blank=True)
+    # The draft revision this save was based on. When sent and older than the
+    # stored revision, the save is refused with 409 (stale tab protection).
+    base_revision = serializers.IntegerField(required=False, allow_null=True, min_value=0)
 
 
 class AssessmentAssignmentCreateSerializer(serializers.Serializer):

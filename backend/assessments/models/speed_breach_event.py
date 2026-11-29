@@ -14,6 +14,10 @@ class AssessmentIntegrityEvent(models.Model):
         TAB_HIDDEN = "tab_hidden", "Assessment tab hidden"
         WINDOW_BLUR = "window_blur", "Assessment window lost focus"
         FULLSCREEN_EXIT = "fullscreen_exit", "Fullscreen exited"
+        SPLIT_SCREEN = "split_screen", "Window resized or split"
+        VIEW_SOURCE = "view_source", "View page source attempted"
+        SCREENSHOT = "screenshot", "Screenshot key pressed"
+        EXTENSION = "extension", "Browser extension detected"
 
     class Outcome(models.TextChoices):
         WARNING = "warning", "Warning"

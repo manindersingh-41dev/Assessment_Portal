@@ -42,11 +42,14 @@ class UserModelTests(TestCase):
 
     def test_invalid_email_domain(self):
         """Test that non-university emails are rejected."""
-        with self.assertRaises(Exception):
-            User.objects.create_user(
-                email='user@gmail.com',
-                password='TestPass123'
-            )
+        # The university-domain rule is a model field validator; the manager
+        # does not run validators, so check it through full_clean().
+        from django.core.exceptions import ValidationError
+        user = User(email='user@gmail.com', role=User.ROLE_STUDENT)
+        user.set_password('TestPass123')
+        with self.assertRaises(ValidationError) as ctx:
+            user.full_clean()
+        self.assertIn('email', ctx.exception.message_dict)
 
     def test_user_is_student(self):
         """Test is_student() method."""
@@ -173,7 +176,10 @@ class AuthenticationServiceTests(TestCase):
 
         self.assertTrue(success)
         self.assertEqual(user.id, self.user.id)
+        otp.refresh_from_db()
         self.assertTrue(otp.is_used)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_email_verified)
 
     def test_reset_password(self):
         """Test password reset."""
@@ -357,8 +363,12 @@ class LoginAPITests(APITestCase):
             'password': 'Pass123'
         }
 
+        # Unverified users now get a fresh OTP and a 202 verification
+        # challenge instead of tokens.
         response = self.client.post('/api/auth/login/', data)
-        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        self.assertTrue(response.data['verification_required'])
+        self.assertNotIn('tokens', response.data)
 
     def test_brute_force_protection(self):
         """Test brute-force protection on login."""
@@ -446,7 +456,7 @@ class ProfileAPITests(APITestCase):
 
     def test_get_profile(self):
         """Test getting user profile."""
-        response = self.client.get('/api/auth/profile/')
+        response = self.client.get(f'/api/auth/profile/{self.user.id}/')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['email'], self.user.email)
 
@@ -457,7 +467,7 @@ class ProfileAPITests(APITestCase):
             'last_name': 'Smith'
         }
 
-        response = self.client.patch('/api/auth/profile/', data)
+        response = self.client.patch(f'/api/auth/profile/{self.user.id}/', data)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
         self.user.refresh_from_db()
@@ -467,7 +477,7 @@ class ProfileAPITests(APITestCase):
     def test_profile_requires_authentication(self):
         """Test that profile endpoint requires authentication."""
         client = APIClient()
-        response = client.get('/api/auth/profile/')
+        response = client.get(f'/api/auth/profile/{self.user.id}/')
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
 

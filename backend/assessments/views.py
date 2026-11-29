@@ -12,6 +12,7 @@ from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
+from rest_framework.throttling import ScopedRateThrottle
 from django.db.models import (
     Avg,
     Count,
@@ -23,7 +24,7 @@ from django.db.models import (
     Value,
     prefetch_related_objects,
 )
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from .models import (
@@ -54,7 +55,9 @@ from .notifications import (
     queue_notification_group,
 )
 
-MAX_INTEGRITY_WARNINGS = 3
+# Warnings given before the coding window locks: rule breaks 1 and 2 are
+# warnings, the 3rd rule break locks the attempt for faculty review.
+MAX_INTEGRITY_WARNINGS = 2
 
 
 class AssessmentPagination(PageNumberPagination):
@@ -515,6 +518,8 @@ class AssessmentAssignmentViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = AssessmentAssignmentSerializer
     permission_classes = [permissions.IsAuthenticated]
     pagination_class = AssessmentPagination
+    # Set per action (integrity reports) through @action kwargs.
+    throttle_scope = None
 
     def get_queryset(self):
         """Filter assignments based on user role."""
@@ -597,12 +602,18 @@ class AssessmentAssignmentViewSet(viewsets.ReadOnlyModelViewSet):
             'integrity_warning_count': assignment.integrity_warning_count,
         })
 
-    @action(detail=True, methods=['post'], url_path='integrity-event')
+    @action(
+        detail=True, methods=['post'], url_path='integrity-event',
+        throttle_classes=[ScopedRateThrottle], throttle_scope='integrity_event',
+    )
     def integrity_event(self, request, pk=None):
         """Record page-level or code-speed integrity events for a student."""
         return self._record_integrity_event(request)
 
-    @action(detail=True, methods=['post'], url_path='flag-cheating')
+    @action(
+        detail=True, methods=['post'], url_path='flag-cheating',
+        throttle_classes=[ScopedRateThrottle], throttle_scope='integrity_event',
+    )
     def flag_cheating(self, request, pk=None):
         """Compatibility route for older clients recording a speed breach."""
         return self._record_integrity_event(request)
@@ -752,8 +763,8 @@ class AssessmentAssignmentViewSet(viewsets.ReadOnlyModelViewSet):
                 )
             else:
                 message = (
-                    f'This coding window is locked after {MAX_INTEGRITY_WARNINGS} persistent '
-                    'integrity warnings and another policy event.'
+                    f'This coding window is locked after {MAX_INTEGRITY_WARNINGS} integrity '
+                    'warnings and a third rule break. Faculty must review it before you can continue.'
                 )
         else:
             event_messages = {
@@ -769,13 +780,21 @@ class AssessmentAssignmentViewSet(viewsets.ReadOnlyModelViewSet):
                     'The assessment window lost focus.',
                 AssessmentIntegrityEvent.EventType.FULLSCREEN_EXIT:
                     'You exited the assessment fullscreen window.',
+                AssessmentIntegrityEvent.EventType.SPLIT_SCREEN:
+                    'The assessment window was resized or split. Split screen is not allowed.',
+                AssessmentIntegrityEvent.EventType.VIEW_SOURCE:
+                    'You tried to view the page source.',
+                AssessmentIntegrityEvent.EventType.SCREENSHOT:
+                    'You tried to take a screenshot. Screenshots are not allowed.',
+                AssessmentIntegrityEvent.EventType.EXTENSION:
+                    'A browser extension was found and blocked. Turn off all extensions.',
             }
             warning_kind = (
                 f'Final warning ({warning_count} of {MAX_INTEGRITY_WARNINGS}). '
-                'The next assessment-integrity event will lock this coding window.'
+                'The next rule break will lock this coding window.'
                 if warning_count >= MAX_INTEGRITY_WARNINGS
                 else f'Integrity warning ({warning_count} of {MAX_INTEGRITY_WARNINGS}). '
-                f'After {MAX_INTEGRITY_WARNINGS} warnings, the next event will lock this coding window.'
+                'One more warning is allowed; the rule break after that locks this coding window.'
             )
             message = (
                 f'{event_messages[event_type]} {warning_kind} '
@@ -997,6 +1016,11 @@ class AssessmentAssignmentViewSet(viewsets.ReadOnlyModelViewSet):
                 {'error': 'Drafts can only be saved while the assessment is in progress.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if assignment.is_flagged_cheating:
+            return Response(
+                {'error': 'This coding window is locked for faculty review.', 'locked': True},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         serializer = AssessmentAnswerDraftWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -1005,11 +1029,51 @@ class AssessmentAssignmentViewSet(viewsets.ReadOnlyModelViewSet):
             id=serializer.validated_data['question_id'],
             assessment_id=assignment.assessment_id,
         )
-        draft, _ = AssessmentAnswerDraft.objects.update_or_create(
-            assignment=assignment,
-            assessment_question=question,
-            defaults={'source_code': serializer.validated_data['source_code']},
-        )
+        base_revision = serializer.validated_data.get('base_revision')
+        with transaction.atomic():
+            draft = AssessmentAnswerDraft.objects.select_for_update().filter(
+                assignment=assignment,
+                assessment_question=question,
+            ).first()
+            current_revision = draft.revision if draft else 0
+            if base_revision is not None and base_revision != current_revision:
+                return Response(
+                    {
+                        'error': 'This code was changed in another window. Reload to get the latest version.',
+                        'conflict': True,
+                        'draft': AssessmentAnswerDraftSerializer(draft).data if draft else None,
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if draft is None:
+                # Two first saves at the same moment can both find no row; the
+                # unique constraint stops the second one. Answer it as a normal
+                # conflict (409) instead of a server error.
+                try:
+                    with transaction.atomic():
+                        draft = AssessmentAnswerDraft.objects.create(
+                            assignment=assignment,
+                            assessment_question=question,
+                            source_code=serializer.validated_data['source_code'],
+                            revision=1,
+                        )
+                except IntegrityError:
+                    latest = AssessmentAnswerDraft.objects.filter(
+                        assignment=assignment,
+                        assessment_question=question,
+                    ).first()
+                    return Response(
+                        {
+                            'error': 'This code was changed in another window. Reload to get the latest version.',
+                            'conflict': True,
+                            'draft': AssessmentAnswerDraftSerializer(latest).data if latest else None,
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+            else:
+                draft.source_code = serializer.validated_data['source_code']
+                draft.revision = current_revision + 1
+                draft.save(update_fields=['source_code', 'revision', 'updated_at'])
         return Response(AssessmentAnswerDraftSerializer(draft).data)
 
     @action(detail=True, methods=['post'])
@@ -1059,6 +1123,13 @@ class AssessmentAssignmentViewSet(viewsets.ReadOnlyModelViewSet):
                 return Response(
                     {'error': 'Assignment must be in STARTED status to submit'},
                     status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if assignment.is_flagged_cheating:
+                return Response(
+                    {'error': 'This attempt is locked for faculty review and cannot be submitted.',
+                     'locked': True},
+                    status=status.HTTP_403_FORBIDDEN
                 )
 
             assignment.mark_submitted()

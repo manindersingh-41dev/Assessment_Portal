@@ -1,8 +1,78 @@
 @import "tailwindcss";
 @config "../tailwind.config.js";
 
+/*
+ * Type scale. Nothing users read is smaller than 16px on student / end-user
+ * screens or 15px on staff screens:
+ *   meta (xs) 16 / 15 · body (sm, base) 16 · section title (lg) 18 · page title (2xl) 24
+ */
+@theme {
+  --text-xs: 1rem;
+  --text-xs--line-height: 1.5rem;
+  --text-sm: 1rem;
+  --text-sm--line-height: 1.5rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 2rem;
+}
+
+/* Staff screens: muted meta text may be 15px. */
+[data-audience="staff"] {
+  --text-xs: 0.9375rem;
+  --text-xs--line-height: 1.375rem;
+}
+
 * {
   scroll-behavior: smooth;
+}
+
+/* Tables: header stays visible while the table scrolls, light zebra rows,
+   aligned numbers. Uses only the portal's existing slate colours. */
+.overflow-x-auto:has(> table) {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--color-slate-50);
+}
+
+.dark table thead th {
+  background-color: var(--color-slate-800);
+}
+
+table tbody tr:nth-child(even) {
+  background-color: color-mix(in oklab, var(--color-slate-50) 70%, transparent);
+}
+
+.dark table tbody tr:nth-child(even) {
+  background-color: color-mix(in oklab, var(--color-slate-800) 40%, transparent);
+}
+
+table td,
+table th,
+.tabular-nums-all {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Motion: small and quick, and off for people who ask for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 html {
@@ -15,8 +85,8 @@ html {
 body {
   min-width: 0;
   transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-  transition-duration: 300ms;
+  transition-timing-function: cubic-bezier(0, 0, 0.2, 1);
+  transition-duration: 200ms;
 }
 
 #root {

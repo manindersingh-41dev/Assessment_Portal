@@ -26,3 +26,20 @@ export const formatIndiaDateTime = (value) => {
     timeZone: INDIA_TIME_ZONE,
   });
 };
+
+/**
+ * The moment a student's attempt closes: the earliest of the assessment end
+ * time, the student's own deadline, and (for timed assessments that were
+ * started) start time + time limit. Infinity when nothing applies.
+ */
+export const attemptDeadline = (assessment, assignment) => {
+  const deadlines = [parseIndiaDateTime(assessment?.end_time)];
+  if (assessment?.is_timed !== false && assignment?.started_at) {
+    deadlines.push(
+      parseIndiaDateTime(assignment.started_at) + Number(assessment.duration_minutes || 0) * 60_000,
+    );
+  }
+  if (assignment?.due_at) deadlines.push(parseIndiaDateTime(assignment.due_at));
+  const validDeadlines = deadlines.filter(Number.isFinite);
+  return validDeadlines.length ? Math.min(...validDeadlines) : Infinity;
+};

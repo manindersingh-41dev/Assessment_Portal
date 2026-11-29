@@ -21,10 +21,11 @@ import { useAuthStore } from '../../store/authStore';
 import { useNotificationStore } from '../../store/notificationStore';
 import api from '../../api/client';
 import { config } from '../../constants/config';
-import { parseIndiaDateTime } from '../../utils/indiaDateTime.js';
+import { attemptDeadline } from '../../utils/indiaDateTime.js';
 import {
   detectKnownBrowserExtensions,
   EXTENSION_MARKER_ATTRIBUTES,
+  removeExtensionElements,
 } from '../../utils/knownBrowserExtensionDetector.js';
 import { createWasmRunner, RUNNER_TYPE, WASM_COMPILER_VERSION, WASM_RUNNER_VERSION } from '../../runner';
 
@@ -36,8 +37,110 @@ const CODE_SPEED_LIMIT_WPM = 85;
 const CODE_SPEED_SUSTAIN_MS = 3_000;
 const CODE_SPEED_GAP_TOLERANCE_MS = 750;
 const CHARACTERS_PER_WORD = 5;
-const MAX_INTEGRITY_WARNINGS = 3;
+// Rule breaks 1 and 2 are warnings; the 3rd rule break locks the coding window.
+const MAX_INTEGRITY_WARNINGS = 2;
 const EXIT_EVENT_SUPPRESSION_MS = 3_000;
+// Split screen: the browser window is much smaller than the screen it is on.
+const SPLIT_SCREEN_MIN_RATIO = 0.85;
+const SPLIT_SCREEN_CHECK_MS = 1_500;
+const SCREENSHOT_COOLDOWN_MS = 2_000;
+const INTEGRITY_REPORT_RETRY_DELAYS_MS = [1_000, 2_000];
+// These events count even outside fullscreen (leaving fullscreen itself is allowed).
+const EVENTS_COUNTED_OUTSIDE_FULLSCREEN = new Set([
+  'tab_hidden',
+  'window_blur',
+  'split_screen',
+  'view_source',
+  'screenshot',
+  'extension',
+]);
+
+const isWindowSplitOrShrunk = () => {
+  const availableWidth = window.screen?.availWidth || 0;
+  const availableHeight = window.screen?.availHeight || 0;
+  if (!availableWidth || !availableHeight) return false;
+  return window.outerWidth < availableWidth * SPLIT_SCREEN_MIN_RATIO
+    || window.outerHeight < availableHeight * SPLIT_SCREEN_MIN_RATIO;
+};
+
+// A stable UUID for a text key, so the same rule break (for example one
+// extension) reported again after a reload is not counted twice by the server.
+const stableEventId = async (key) => {
+  try {
+    const digest = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+    const bytes = new Uint8Array(digest).slice(0, 16);
+    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  } catch {
+    return null;
+  }
+};
+
+const wait = (ms) => new Promise((resolve) => { window.setTimeout(resolve, ms); });
+
+// Report an integrity event with retries. `keepalive` lets the request finish
+// even if the page is closing. Only network failures and server errors retry.
+const postIntegrityEvent = async (url, body) => {
+  let lastError;
+  for (let attempt = 0; attempt <= INTEGRITY_REPORT_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      return await api.post(url, body, { adapter: 'fetch', fetchOptions: { keepalive: true } });
+    } catch (requestError) {
+      lastError = requestError;
+      const statusCode = requestError?.response?.status;
+      if (statusCode && statusCode < 500) throw requestError;
+      if (attempt < INTEGRITY_REPORT_RETRY_DELAYS_MS.length) {
+        await wait(INTEGRITY_REPORT_RETRY_DELAYS_MS[attempt]);
+      }
+    }
+  }
+  throw lastError;
+};
+
+const wipeClipboard = () => {
+  [0, 1_000, 3_000].forEach((delay) => {
+    window.setTimeout(() => {
+      navigator.clipboard?.writeText?.('').catch(() => {});
+    }, delay);
+  });
+};
+
+// A real key press may only add the text that key can produce. This stops text
+// inserted by a script or tool from riding on a nearby real key press.
+const AUTO_CLOSE_PAIRS = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'", '`': '`' };
+const isInsertionExplainedByKey = (metadata, insertedText, previousCode) => {
+  if (!insertedText) return true; // deletions, cursor moves, line moves
+  if (!metadata) return false;
+  const { key = '' } = metadata;
+  const modified = metadata.ctrlKey || metadata.metaKey;
+  if (metadata.isPrintable) {
+    // The typed character, or an auto-closed pair such as "()".
+    return insertedText === key || insertedText === `${key}${AUTO_CLOSE_PAIRS[key] || ''}`;
+  }
+  if (key === 'Enter' || key === 'Tab') {
+    // New line and indentation, or accepting an editor word suggestion.
+    return /^[\s\w]*$/.test(insertedText);
+  }
+  if (modified && ['z', 'y'].includes(key.toLowerCase())) return true; // undo / redo of accepted code
+  if (modified && key === '/') return /^[\s/]*$/.test(insertedText); // toggle line comment
+  if (metadata.altKey && previousCode.includes(insertedText.trim())) return true; // copy line up/down
+  if (['Dead', 'Process', 'Unidentified'].includes(key)) return insertedText.length <= 2; // accents, input methods
+  return /^\s+$/.test(insertedText) && key === 'Backspace'; // auto-indent fix-ups
+};
+
+// The warning dialog shows the reason in one plain sentence (the count is in its title).
+const firstSentence = (text) => {
+  const value = String(text || '').trim();
+  const end = value.indexOf('. ');
+  return end > 0 ? value.slice(0, end + 1) : value;
+};
+
+const isSelectableTarget = (node) => {
+  const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+  return Boolean(element?.closest?.('.monaco-editor, textarea, input, [contenteditable="true"]'));
+};
 
 const createSpeedBreachEventId = () => {
   if (window.crypto?.randomUUID) return window.crypto.randomUUID();
@@ -70,9 +173,21 @@ const getInsertedText = (previousCode, nextCode) => {
   };
 };
 
+const INTEGRITY_REASON_LABELS = {
+  tab_hidden: 'The assessment tab was hidden or you switched away from it',
+  window_blur: 'The assessment window lost focus',
+  split_screen: 'The window was resized or split',
+  view_source: 'You tried to view the page source',
+  screenshot: 'A screenshot key was pressed',
+  extension: 'A browser extension was found',
+};
+
 const getIntegrityLockDescription = (assignment) => {
   if (assignment.cheating_flag_reason === 'high_code_writing_speed') {
-    return 'Code-writing speed stayed above 85 WPM for at least three seconds after persistent integrity warnings.';
+    return 'Code-writing speed stayed above 85 WPM for at least three seconds after two integrity warnings.';
+  }
+  if (INTEGRITY_REASON_LABELS[assignment.cheating_flag_reason]) {
+    return `${INTEGRITY_REASON_LABELS[assignment.cheating_flag_reason]} after two integrity warnings.`;
   }
   if (assignment.cheating_flag_reason === 'bulk_code_insertion') {
     return 'The code editor received more than 6 words in one second, so the coding window was locked immediately.';
@@ -80,7 +195,7 @@ const getIntegrityLockDescription = (assignment) => {
   if (assignment.cheating_flag_reason === 'rapid_code_insertion') {
     return 'The code editor received more than 3 words per second after the persistent warning limit was reached.';
   }
-  return 'A page-level integrity event occurred after persistent integrity warnings.';
+  return 'A third rule break occurred after two integrity warnings.';
 };
 
 const isCodeInsertionIntegrityEvent = (eventType) => (
@@ -140,17 +255,7 @@ const getQuestionLinks = (assessment) => {
   }).filter((question) => question.id);
 };
 
-const effectiveDeadline = (assessment, assignment) => {
-  const deadlines = [parseIndiaDateTime(assessment.end_time)];
-  if (assessment.is_timed !== false) {
-    deadlines.push(
-      parseIndiaDateTime(assignment.started_at) + Number(assessment.duration_minutes || 0) * 60_000,
-    );
-  }
-  if (assignment.due_at) deadlines.push(parseIndiaDateTime(assignment.due_at));
-  const validDeadlines = deadlines.filter(Number.isFinite);
-  return validDeadlines.length ? Math.min(...validDeadlines) : Infinity;
-};
+const effectiveDeadline = attemptDeadline;
 
 const localDraftStorageKey = (assignmentId) => `assessment-drafts:${assignmentId}`;
 const pendingClientRequestsStorageKey = (assignmentId) => `assessment-client-requests:${assignmentId}`;
@@ -263,8 +368,18 @@ const AssessmentAttemptPage = () => {
   const [integrityWarningMessage, setIntegrityWarningMessage] = useState('');
   const [showIntegrityWarning, setShowIntegrityWarning] = useState(false);
   const [detectedExtensions, setDetectedExtensions] = useState([]);
+  // Shield: the question is hidden whenever the window is not in front.
+  const [windowInFront, setWindowInFront] = useState(true);
+  const pageUnloadingRef = useRef(false);
+  const splitScreenActiveRef = useRef(false);
+  const lastScreenshotAtRef = useRef(0);
+  const reportedExtensionKeysRef = useRef(new Set());
+  const draftRevisionsRef = useRef(new Map());
+  const draftConflictNotifiedRef = useRef(false);
   const lastObservedFullscreenRef = useRef(null);
   const reportPageIntegrityEventRef = useRef(null);
+  const reportExtensionRef = useRef(null);
+  const [isSplitScreen, setIsSplitScreen] = useState(false);
   const intentionalExitRef = useRef(false);
   const exitEventSuppressedAtRef = useRef(0);
   const pendingWindowBlurTimerRef = useRef(null);
@@ -319,6 +434,10 @@ const AssessmentAttemptPage = () => {
     let mutationDebounce = null;
     const syncDetectedExtensions = () => {
       const nextExtensions = detectKnownBrowserExtensions();
+      // Warn once per extension, then strip what it added to the page. The
+      // editor stays paused for as long as the extension keeps adding parts.
+      nextExtensions.forEach((name) => reportExtensionRef.current?.(name));
+      if (nextExtensions.length) removeExtensionElements();
       if (
         nextExtensions.length === detectedExtensionsRef.current.length
         && nextExtensions.every((name, index) => name === detectedExtensionsRef.current[index])
@@ -397,6 +516,7 @@ const AssessmentAttemptPage = () => {
     && (assessment?.is_timed === false || remainingSeconds > 0);
   const questionStatuses = useMemo(() => questions.map((question) => submissionStatuses[question.id]), [questions, submissionStatuses]);
   const completedSubmissions = questionStatuses.filter((status) => FINAL_STATES.has(status?.status)).length;
+  const unansweredCount = questions.filter((question) => !submissionIds[question.id]).length;
   const questionsNeedingWork = questions.filter((question) => {
     const result = submissionStatuses[question.id];
     return FINAL_STATES.has(result?.status) && result?.verdict !== 'accepted';
@@ -617,12 +737,29 @@ const AssessmentAttemptPage = () => {
 
     const priorSave = draftSaveQueuesRef.current.get(questionId) || Promise.resolve();
     const save = priorSave.catch(() => {}).then(async () => {
-      await api.put(endpoints.assessments.assignmentDrafts(assignment.id), {
+      const baseRevision = draftRevisionsRef.current.get(questionId);
+      const response = await api.put(endpoints.assessments.assignmentDrafts(assignment.id), {
         question_id: questionId,
         source_code: sourceCode,
+        ...(Number.isInteger(baseRevision) ? { base_revision: baseRevision } : {}),
       });
+      if (Number.isInteger(response.data?.revision)) {
+        draftRevisionsRef.current.set(questionId, response.data.revision);
+      }
       if (codeRef.current[questionId] === sourceCode) setDraftSaveStatus('saved');
-    }).catch(() => {
+    }).catch((saveError) => {
+      if (saveError?.response?.status === 409 && saveError.response.data?.conflict) {
+        setDraftSaveStatus('conflict');
+        if (!draftConflictNotifiedRef.current) {
+          draftConflictNotifiedRef.current = true;
+          addNotification(
+            'This code was changed in another window or tab. Reload this page to get the latest version before you continue.',
+            'warning',
+            7000,
+          );
+        }
+        return;
+      }
       setDraftSaveStatus('error');
     });
     draftSaveQueuesRef.current.set(questionId, save);
@@ -631,7 +768,7 @@ const AssessmentAttemptPage = () => {
         draftSaveQueuesRef.current.delete(questionId);
       }
     });
-  }, [assignment, finalized]);
+  }, [addNotification, assignment, finalized]);
 
   const scheduleDraftSave = useCallback((questionId, sourceCode) => {
     if (!assignment?.id || finalized) return;
@@ -717,8 +854,8 @@ const AssessmentAttemptPage = () => {
           throw new Error('The server did not record the assessment start time. Please reopen the assessment.');
         }
 
-        const attemptDeadline = effectiveDeadline(currentAssessment, activeAssignment);
-        if (Number.isFinite(attemptDeadline) && Date.now() > attemptDeadline) {
+        const closesAt = effectiveDeadline(currentAssessment, activeAssignment);
+        if (Number.isFinite(closesAt) && Date.now() > closesAt) {
           throw new Error('This assessment has closed. Return to your assessment list to review its status.');
         }
 
@@ -769,6 +906,11 @@ const AssessmentAttemptPage = () => {
           ? asList(draftsResult.value.data?.drafts)
           : [];
         const draftByQuestion = Object.fromEntries(savedDrafts.map((draft) => [draft.question_id, draft]));
+        // Every save is based on the revision this page last saw from the server.
+        draftRevisionsRef.current = new Map(questionRows.map((question) => [
+          question.id,
+          Number.isInteger(draftByQuestion[question.id]?.revision) ? draftByQuestion[question.id].revision : 0,
+        ]));
         const restoredCodeMap = { ...codeMap };
         const localSavedAt = Number(localDrafts.saved_at || 0);
         const localDraftsToSync = [];
@@ -805,7 +947,16 @@ const AssessmentAttemptPage = () => {
         codeRef.current = restoredCodeMap;
         setCodes(restoredCodeMap);
         localDraftsToSync.forEach((draft) => {
-          api.put(endpoints.assessments.assignmentDrafts(activeAssignment.id), draft).catch(() => {});
+          // Queued like a normal save so later saves use the revision it returns.
+          const sync = api.put(endpoints.assessments.assignmentDrafts(activeAssignment.id), {
+            ...draft,
+            base_revision: draftRevisionsRef.current.get(draft.question_id) ?? 0,
+          }).then((response) => {
+            if (Number.isInteger(response.data?.revision)) {
+              draftRevisionsRef.current.set(draft.question_id, response.data.revision);
+            }
+          }).catch(() => {});
+          draftSaveQueuesRef.current.set(draft.question_id, sync);
         });
         const savedQuestionId = localDrafts.current_question_id;
         const savedQuestionIndex = questionRows.findIndex((question) => question.id === savedQuestionId);
@@ -865,6 +1016,9 @@ const AssessmentAttemptPage = () => {
       || !questions.length
       || finalized
       || submitLockRef.current
+      // A locked attempt waits for faculty review; the server refuses it too.
+      || assignment.is_flagged_cheating
+      || cheatingFlagRequestRef.current
       || (!automatic && detectedExtensionsRef.current.length > 0)
     ) return;
     submitLockRef.current = true;
@@ -908,6 +1062,13 @@ const AssessmentAttemptPage = () => {
       );
       navigate('/student/dashboard', { replace: true });
     } catch (submitError) {
+      if (submitError?.response?.data?.locked) {
+        // Locked on the server (for example from another device): show the lock.
+        cheatingFlagRequestRef.current = true;
+        setAssignment((current) => ({ ...current, is_flagged_cheating: true }));
+        addNotification(getErrorMessage(submitError, 'This attempt is locked for faculty review.'), 'error', 7000);
+        return;
+      }
       if (automatic) autoSubmitTriggeredRef.current = false;
       const message = getErrorMessage(submitError, 'Could not submit the assessment. Your code is still on this page; try again.');
       addNotification(message, 'error', 7000);
@@ -1137,23 +1298,65 @@ const AssessmentAttemptPage = () => {
       Object.entries(codeRef.current).forEach(([questionId, sourceCode]) => {
         saveDraftNow(questionId, sourceCode);
       });
-      if (await syncFullscreen() && !extensionLockActive) {
+      await syncFullscreen();
+      // Reloading (or closing) the page is allowed and never counts as a tab switch.
+      // Leaving fullscreen is allowed, so a tab switch counts in or out of fullscreen.
+      if (!extensionLockActive && !pageUnloadingRef.current) {
         reportPageIntegrityEventRef.current?.('tab_hidden');
       }
     };
     const onWindowBlur = () => {
-      if (document.visibilityState === 'hidden' || detectedExtensionsRef.current.length > 0) return;
+      if (
+        document.visibilityState === 'hidden'
+        || detectedExtensionsRef.current.length > 0
+        || pageUnloadingRef.current
+      ) return;
       if (pendingWindowBlurTimerRef.current !== null) {
         window.clearTimeout(pendingWindowBlurTimerRef.current);
       }
       pendingWindowBlurTimerRef.current = window.setTimeout(async () => {
         pendingWindowBlurTimerRef.current = null;
-        if (document.visibilityState !== 'hidden') {
-          if (await syncFullscreen()) {
-            reportPageIntegrityEventRef.current?.('window_blur');
-          }
+        if (document.visibilityState !== 'hidden' && !pageUnloadingRef.current) {
+          await syncFullscreen();
+          reportPageIntegrityEventRef.current?.('window_blur');
         }
       }, 250);
+    };
+    const onPageUnloading = () => {
+      pageUnloadingRef.current = true;
+      // If the reload or close is cancelled the page stays open: count again.
+      window.setTimeout(() => { pageUnloadingRef.current = false; }, 1_500);
+    };
+    const onPageShow = () => {
+      pageUnloadingRef.current = false;
+    };
+    const isScreenshotShortcut = (event) => {
+      if (event.key === 'PrintScreen' || event.code === 'PrintScreen') return true;
+      // macOS: Cmd+Shift+3/4/5 (event.key is a symbol while Shift is held).
+      if (event.metaKey && event.shiftKey && ['Digit3', 'Digit4', 'Digit5'].includes(event.code)) return true;
+      // Windows Snipping Tool: Win+Shift+S (Windows often handles it before the page).
+      if (event.metaKey && event.shiftKey && event.code === 'KeyS') return true;
+      return false;
+    };
+    const onScreenshotKey = (event) => {
+      if (!isScreenshotShortcut(event)) return;
+      event.preventDefault();
+      wipeClipboard();
+      const now = Date.now();
+      if (now - lastScreenshotAtRef.current < SCREENSHOT_COOLDOWN_MS) return;
+      lastScreenshotAtRef.current = now;
+      reportPageIntegrityEventRef.current?.('screenshot');
+    };
+    const onViewSourceAttempt = () => {
+      reportPageIntegrityEventRef.current?.('view_source');
+    };
+    const onSelectionChange = () => {
+      // Question text cannot be selected (AI extensions add "Ask" buttons to
+      // selections); the code editor and form fields still allow selection.
+      const selection = document.getSelection?.();
+      if (!selection || selection.isCollapsed) return;
+      if (isSelectableTarget(selection.anchorNode) && isSelectableTarget(selection.focusNode)) return;
+      selection.removeAllRanges();
     };
     const onFullscreenChange = () => { void syncFullscreen(); };
     const notifyPasteBlocked = () => {
@@ -1193,10 +1396,18 @@ const AssessmentAttemptPage = () => {
         event.stopImmediatePropagation();
         if (pasteShortcut) notifyPasteBlocked();
       }
+      onScreenshotKey(event);
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('beforeunload', onPageUnloading);
+    window.addEventListener('pagehide', onPageUnloading);
+    window.addEventListener('pageshow', onPageShow);
+    // Print Screen often fires only on key up.
+    document.addEventListener('keyup', onScreenshotKey, true);
+    window.addEventListener('portal:view-source-attempt', onViewSourceAttempt);
+    document.addEventListener('selectionchange', onSelectionChange);
     document.addEventListener('copy', onClipboard, true);
     document.addEventListener('cut', onClipboard, true);
     document.addEventListener('paste', onClipboard, true);
@@ -1211,6 +1422,12 @@ const AssessmentAttemptPage = () => {
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('beforeunload', onPageUnloading);
+      window.removeEventListener('pagehide', onPageUnloading);
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('keyup', onScreenshotKey, true);
+      window.removeEventListener('portal:view-source-attempt', onViewSourceAttempt);
+      document.removeEventListener('selectionchange', onSelectionChange);
       document.removeEventListener('copy', onClipboard, true);
       document.removeEventListener('cut', onClipboard, true);
       document.removeEventListener('paste', onClipboard, true);
@@ -1272,6 +1489,57 @@ const AssessmentAttemptPage = () => {
     };
   }, [addNotification, assignment?.id, assignment?.is_flagged_cheating, assignment?.status, finalized]);
 
+  // Split screen is not allowed: a window much smaller than its screen counts
+  // once per episode (it counts again only after the window is restored).
+  useEffect(() => {
+    if (assignment?.status !== 'started' || finalized || getTauriWindow()) {
+      setIsSplitScreen(false);
+      return undefined;
+    }
+    let resizeDebounce = null;
+    const checkWindowSize = () => {
+      if (pageUnloadingRef.current || document.visibilityState === 'hidden') return;
+      const split = isWindowSplitOrShrunk();
+      setIsSplitScreen(split);
+      if (split && !splitScreenActiveRef.current) {
+        splitScreenActiveRef.current = true;
+        reportPageIntegrityEventRef.current?.('split_screen');
+      } else if (!split) {
+        splitScreenActiveRef.current = false;
+      }
+    };
+    const onResize = () => {
+      if (resizeDebounce !== null) window.clearTimeout(resizeDebounce);
+      resizeDebounce = window.setTimeout(checkWindowSize, 800);
+    };
+    window.addEventListener('resize', onResize);
+    const interval = window.setInterval(checkWindowSize, SPLIT_SCREEN_CHECK_MS);
+    checkWindowSize();
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.clearInterval(interval);
+      if (resizeDebounce !== null) window.clearTimeout(resizeDebounce);
+    };
+  }, [assignment?.status, finalized]);
+
+  // Shield: hide the question whenever this window is not the one in front.
+  useEffect(() => {
+    const syncWindowInFront = () => {
+      setWindowInFront(document.visibilityState === 'visible' && document.hasFocus());
+    };
+    window.addEventListener('focus', syncWindowInFront);
+    window.addEventListener('blur', syncWindowInFront);
+    document.addEventListener('visibilitychange', syncWindowInFront);
+    const interval = window.setInterval(syncWindowInFront, 1_000);
+    syncWindowInFront();
+    return () => {
+      window.removeEventListener('focus', syncWindowInFront);
+      window.removeEventListener('blur', syncWindowInFront);
+      document.removeEventListener('visibilitychange', syncWindowInFront);
+      window.clearInterval(interval);
+    };
+  }, []);
+
   const isFullscreenCodingWindowActive = () => {
     if (getTauriWindow()) return lastObservedFullscreenRef.current === true;
     return document.fullscreenElement === attemptRootRef.current;
@@ -1286,8 +1554,8 @@ const AssessmentAttemptPage = () => {
     if (
       !assignment?.id
       || assignment.status !== 'started'
-      || !isFullscreenCodingWindowActive()
-      || detectedExtensionsRef.current.length > 0
+      || (!EVENTS_COUNTED_OUTSIDE_FULLSCREEN.has(eventType) && !isFullscreenCodingWindowActive())
+      || (eventType !== 'extension' && detectedExtensionsRef.current.length > 0)
     ) {
       if (eventType === 'high_code_writing_speed') {
         speedBreachActiveRef.current = false;
@@ -1299,7 +1567,7 @@ const AssessmentAttemptPage = () => {
     }
     setCheatingFlagSyncStatus('saving');
 
-    api.post(endpoints.assessments.recordIntegrityEvent(assignment.id), {
+    postIntegrityEvent(endpoints.assessments.recordIntegrityEvent(assignment.id), {
       reason: eventType,
       speed_wpm: speedWpm,
       sustained_ms: sustainedMs,
@@ -1394,28 +1662,60 @@ const AssessmentAttemptPage = () => {
     recordIntegrityEvent('high_code_writing_speed', eventId, speedWpm, sustainedMs);
   };
 
-  const recordPageIntegrityEvent = (eventType) => {
+  const recordPageIntegrityEvent = (eventType, eventId = null) => {
     if (
       !assignment?.id
       || assignment.status !== 'started'
       || finalized
       || cheatingFlagRequestRef.current
       || intentionalExitRef.current
-      || detectedExtensionsRef.current.length > 0
+      || (eventType !== 'extension' && detectedExtensionsRef.current.length > 0)
       || (
         eventType === 'window_blur'
         && Date.now() - exitEventSuppressedAtRef.current < EXIT_EVENT_SUPPRESSION_MS
       )
     ) return;
-    if (!isFullscreenCodingWindowActive()) return;
-    recordIntegrityEvent(eventType, createSpeedBreachEventId());
+    if (!EVENTS_COUNTED_OUTSIDE_FULLSCREEN.has(eventType) && !isFullscreenCodingWindowActive()) return;
+    recordIntegrityEvent(eventType, eventId || createSpeedBreachEventId());
   };
   reportPageIntegrityEventRef.current = recordPageIntegrityEvent;
 
+  // One warning per extension per attempt. The event ID is derived from the
+  // attempt and the extension, so a reload never counts the same one twice.
+  reportExtensionRef.current = (extensionName) => {
+    if (!assignment?.id || assignment.status !== 'started' || finalized) return;
+    const storageKey = `assessment-reported-extensions:${assignment.id}`;
+    const reported = reportedExtensionKeysRef.current;
+    if (!reported.size) {
+      try {
+        JSON.parse(window.sessionStorage.getItem(storageKey) || '[]').forEach((name) => reported.add(name));
+      } catch {
+        // Session storage is optional; the server also ignores repeated event IDs.
+      }
+    }
+    if (reported.has(extensionName)) return;
+    reported.add(extensionName);
+    try {
+      window.sessionStorage.setItem(storageKey, JSON.stringify([...reported]));
+    } catch {
+      // See above.
+    }
+    void stableEventId(`${assignment.id}:extension:${extensionName}`).then((eventId) => {
+      reportPageIntegrityEventRef.current?.('extension', eventId);
+    });
+  };
+
   const updateCode = (questionId, nextCode, measureSpeed = true, inputMetadata = null) => {
-    if (detectedExtensionsRef.current.length > 0) return;
-    if (measureSpeed && assignment?.status === 'started' && !inputMetadata?.isTrusted) return;
+    // Returning false tells the editor the change was rejected, so it puts the
+    // accepted code back on screen (what you see is always what is saved).
+    if (detectedExtensionsRef.current.length > 0) return false;
+    if (measureSpeed && assignment?.status === 'started' && !inputMetadata?.isTrusted) return false;
     const previousCode = codeRef.current[questionId] ?? '';
+    if (
+      measureSpeed
+      && assignment?.status === 'started'
+      && !isInsertionExplainedByKey(inputMetadata, getInsertedText(previousCode, nextCode).text, previousCode)
+    ) return false;
     if (
       measureSpeed
       && assignment?.status === 'started'
@@ -1484,6 +1784,7 @@ const AssessmentAttemptPage = () => {
       });
       scheduleDraftSave(questionId, nextCode);
     }
+    return true;
   };
 
   const selectQuestion = (index) => {
@@ -1697,7 +1998,7 @@ const AssessmentAttemptPage = () => {
   if (showLoadError || !assessment || !assignment || !currentQuestion) {
     return (
       <div className="mx-auto max-w-2xl space-y-4 p-6">
-        <Button variant="ghost" onClick={() => navigate('/student/assessments')}><ArrowLeft size={16} />My assessments</Button>
+        <Button variant="ghostDark" onClick={() => navigate('/student/assessments')}><ArrowLeft size={16} />My assessments</Button>
         <Alert type="error" title="Assessment could not be opened">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span>{error || 'This assessment is unavailable.'}</span>
@@ -1722,7 +2023,7 @@ const AssessmentAttemptPage = () => {
   return (
     <div
       ref={attemptRootRef}
-      className={`flex min-h-dvh min-w-0 flex-col bg-slate-950 text-slate-100 lg:h-dvh lg:min-h-0 lg:overflow-hidden ${isMobileKeyboardOpen ? 'overflow-hidden' : ''}`}
+      className={`flex min-h-dvh min-w-0 select-none flex-col bg-slate-950 text-slate-100 lg:h-dvh lg:min-h-0 lg:overflow-hidden ${isMobileKeyboardOpen ? 'overflow-hidden' : ''}`}
       style={isMobileKeyboardOpen && visualViewportHeight ? { height: `${visualViewportHeight}px`, minHeight: 0 } : undefined}
       onContextMenu={(event) => event.preventDefault()}
     >
@@ -1730,7 +2031,7 @@ const AssessmentAttemptPage = () => {
         <div className="fixed inset-0 z-[140] flex items-center justify-center bg-slate-950/95 p-6" role="alertdialog" aria-modal="true" aria-labelledby="extension-lock-title">
           <div className="max-w-lg space-y-4 rounded-2xl border border-amber-800 bg-slate-900 p-6 text-center shadow-2xl">
             <ShieldAlert size={32} className="mx-auto text-amber-300" />
-            <h2 id="extension-lock-title" className="text-xl font-bold text-white">Browser extension detected</h2>
+            <h2 id="extension-lock-title" className="text-xl font-bold text-white">Browser Extension Detected</h2>
             <p className="text-sm leading-6 text-slate-300">
               The coding window is paused while this extension is active:
             </p>
@@ -1748,41 +2049,67 @@ const AssessmentAttemptPage = () => {
       )}
 
       {assignment.status === 'assigned' ? (
-        <section className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col justify-center gap-5 px-5 py-12">
-          <div className="space-y-3">
-            <Badge variant="info">Fullscreen required</Badge>
-            <h1 className="text-2xl font-bold text-white">{assessment.title}</h1>
-            <p className="text-sm leading-6 text-slate-300">
-              Enter fullscreen to start. The assessment timer begins after you enter fullscreen.
-            </p>
-            {assessment.instructions && (
-              <div className="rounded-xl border border-slate-700 bg-slate-900 p-4 text-sm leading-6 text-slate-300">
-                {assessment.instructions}
-              </div>
-            )}
-            {integrityWarningCount > 0 && (
-              <div className="rounded-xl border border-amber-700 bg-amber-950/60 p-4 text-sm leading-6 text-amber-100" role="alert">
-                <strong>Persistent integrity warnings: {Math.min(integrityWarningCount, MAX_INTEGRITY_WARNINGS)} of {MAX_INTEGRITY_WARNINGS}.</strong>{' '}
-                Enter your own solution in the editor. Clipboard, paste, and drag-and-drop input are disabled.{' '}
-                {integrityWarningCount >= MAX_INTEGRITY_WARNINGS
-                  ? 'This is your final warning. Another integrity event will lock the coding window.'
-                  : `After ${MAX_INTEGRITY_WARNINGS} warnings, another integrity event will lock the coding window.`}
-              </div>
-            )}
-          </div>
-          {startError && <Alert type="error">{startError}</Alert>}
-          <div className="flex flex-wrap gap-3">
-            <Button variant="ghost" onClick={exitAttempt} disabled={startingAttempt}>Back to assessment details</Button>
-            <Button onClick={startAssessmentInFullscreen} loading={startingAttempt} disabled={startingAttempt || isExtensionBlocked}>
-              Enter fullscreen and start assessment
-            </Button>
+        // Its own scroll area: the coding layout is fixed to the window height, so a
+        // tall start screen must scroll by itself (it is sized to fit one view).
+        <section className="h-dvh overflow-y-auto">
+          <div className="flex min-h-full items-center justify-center px-4 py-6 sm:px-6">
+            <article className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-700 bg-slate-900" aria-labelledby="start-title">
+              <header className="border-b border-slate-800 p-6">
+                <p className="text-sm font-medium text-slate-400">
+                  {questions.length} question{questions.length === 1 ? '' : 's'} · {assessment.total_marks ?? 0} marks
+                  {assessment.is_timed === false ? ' · No time limit' : ` · ${assessment.duration_minutes} min`}
+                </p>
+                <h1 id="start-title" className="mt-1 text-2xl font-semibold text-white">{assessment.title}</h1>
+                {assessment.instructions && (
+                  <p className="mt-2 line-clamp-3 text-base text-slate-300">{assessment.instructions}</p>
+                )}
+              </header>
+
+              <section className="space-y-4 p-6" aria-labelledby="assessment-rules-title">
+                <h2 id="assessment-rules-title" className="flex items-center gap-2 text-base font-semibold text-white">
+                  <ShieldAlert size={18} className="text-sky-300" aria-hidden="true" />
+                  You get 2 warnings. The 3rd rule break locks your coding screen.
+                </h2>
+                <div className="text-base text-slate-300">
+                  <p className="text-sm font-semibold text-slate-400">Each of these gives a warning</p>
+                  <ul className="mt-2 grid gap-x-6 gap-y-2 sm:grid-cols-2">
+                    {['Leaving the tab or window', 'Split screen or a smaller window', 'Viewing page source (Ctrl+U)', 'Screenshot keys', 'Typing over 85 words a minute', 'Browser extensions'].map((rule) => (
+                      <li key={rule} className="flex items-start gap-2">
+                        <AlertTriangle size={16} className="mt-1 shrink-0 text-amber-300" aria-hidden="true" />
+                        <span>{rule}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-4 text-sm text-slate-400">Copy, paste and right-click are off. Your code saves automatically.</p>
+                </div>
+
+                {integrityWarningCount > 0 && (
+                  <p className={`rounded-xl border px-4 py-3 text-base ${integrityWarningCount >= MAX_INTEGRITY_WARNINGS ? 'border-rose-800 bg-rose-950/70 text-rose-100' : 'border-amber-700 bg-amber-950/60 text-amber-100'}`} role="alert">
+                    {integrityWarningCount >= MAX_INTEGRITY_WARNINGS
+                      ? <><strong>Final warning already given.</strong> The next rule break locks your coding screen.</>
+                      : <><strong>Warning {Math.min(integrityWarningCount, MAX_INTEGRITY_WARNINGS)} of {MAX_INTEGRITY_WARNINGS} already given.</strong></>}
+                  </p>
+                )}
+                {startError && <Alert type="error">{startError}</Alert>}
+              </section>
+
+              <footer className="flex flex-col-reverse gap-3 border-t border-slate-800 bg-slate-950 p-6 sm:flex-row sm:items-center">
+                <Button variant="ghostDark" onClick={exitAttempt} disabled={startingAttempt}>Back to Details</Button>
+                <div className="flex flex-col items-stretch gap-2 sm:ml-auto sm:items-end">
+                  <Button size="lg" onClick={startAssessmentInFullscreen} loading={startingAttempt} disabled={startingAttempt || isExtensionBlocked}>
+                    Start in Fullscreen
+                  </Button>
+                  <p className="text-center text-sm text-slate-400 sm:text-right">The timer starts when you click Start.</p>
+                </div>
+              </footer>
+            </article>
           </div>
         </section>
       ) : (
         <>
       <header className={`z-10 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900 px-3 py-2 sm:px-5 ${isMobileKeyboardOpen ? 'hidden' : ''}`}>
         <div className="flex min-w-0 items-center gap-3">
-          <Button size="sm" variant="ghost" aria-label="Leave assessment" disabled={startingAttempt} onClick={() => setShowExitConfirm(true)}>
+          <Button size="sm" variant="ghostDark" aria-label="Leave assessment" disabled={startingAttempt} onClick={() => setShowExitConfirm(true)}>
             <ArrowLeft size={17} />
           </Button>
           <div className="min-w-0">
@@ -1791,10 +2118,10 @@ const AssessmentAttemptPage = () => {
           </div>
         </div>
         <div className="flex items-center gap-2 sm:gap-4">
-          <div className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 font-mono text-sm font-bold tabular-nums ${timerUrgent ? 'border-rose-500/50 bg-rose-950/60 text-rose-200' : 'border-slate-700 bg-slate-800 text-slate-100'}`} aria-live="polite" aria-label={deadlineAt ? `Time remaining ${remainingLabel}` : 'No time limit'}>
+          <div className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 font-mono text-sm font-bold tabular-nums ${timerUrgent ? 'border-amber-700 bg-amber-950/70 text-amber-100' : 'border-slate-700 bg-slate-800 text-slate-100'}`} aria-live="polite" aria-label={deadlineAt ? `Time remaining ${remainingLabel}` : 'No time limit'}>
             <Clock3 size={16} />{deadlineAt ? remainingLabel : 'No time limit'}
           </div>
-          <Button size="sm" variant="ghost" onClick={enterFullscreen}
+          <Button size="sm" variant="ghostDark" onClick={enterFullscreen}
             disabled={isFullscreen && assignment.status === 'started' && !finalized}
             aria-label={isFullscreen ? 'Fullscreen active' : 'Enter fullscreen (F11)'}
             title={isFullscreen ? 'Fullscreen active' : 'Enter fullscreen (F11)'}>
@@ -1804,32 +2131,37 @@ const AssessmentAttemptPage = () => {
       </header>
 
       {integrityWarningCount > 0 && !assignment.is_flagged_cheating && (
-        <div className="shrink-0 border-b border-amber-700 bg-amber-950/70 px-4 py-3 text-sm leading-6 text-amber-100" role="alert">
-          <strong>Persistent integrity warnings: {Math.min(integrityWarningCount, MAX_INTEGRITY_WARNINGS)} of {MAX_INTEGRITY_WARNINGS}.</strong>{' '}
-          Enter your own solution in the editor. Clipboard, paste, and drag-and-drop input are disabled.{' '}
+        <div className={`flex shrink-0 items-center gap-2 border-b px-4 py-3 text-sm ${integrityWarningCount >= MAX_INTEGRITY_WARNINGS ? 'border-rose-800 bg-rose-950/70 text-rose-100' : 'border-amber-700 bg-amber-950/70 text-amber-100'}`} role="alert">
+          <ShieldAlert size={16} aria-hidden="true" />
           {integrityWarningCount >= MAX_INTEGRITY_WARNINGS
-            ? 'This is your final warning. Another integrity event will lock the coding window.'
-            : `After ${MAX_INTEGRITY_WARNINGS} warnings, another integrity event will lock the coding window.`}
+            ? <span><strong>Final warning.</strong> The next rule break locks your coding screen.</span>
+            : <span><strong>Warning {Math.min(integrityWarningCount, MAX_INTEGRITY_WARNINGS)} of {MAX_INTEGRITY_WARNINGS}.</strong> Follow the assessment rules to keep coding.</span>}
         </div>
       )}
 
       <Modal
         isOpen={showIntegrityWarning}
         onClose={() => setShowIntegrityWarning(false)}
-        title={integrityWarningCount >= MAX_INTEGRITY_WARNINGS ? 'Final integrity warning' : 'Integrity warning'}
-        footer={<Button onClick={() => setShowIntegrityWarning(false)}>I understand</Button>}
+        dismissible={false}
+        title={integrityWarningCount >= MAX_INTEGRITY_WARNINGS ? 'Final Warning' : `Warning ${Math.min(integrityWarningCount, MAX_INTEGRITY_WARNINGS)} of ${MAX_INTEGRITY_WARNINGS}`}
+        footer={<Button onClick={() => setShowIntegrityWarning(false)}>Back to Assessment</Button>}
       >
-        <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">{integrityWarningMessage}</p>
-        <p className="mt-3 text-sm font-semibold text-amber-700 dark:text-amber-300">
-          Warnings given: {Math.min(integrityWarningCount, MAX_INTEGRITY_WARNINGS)} of {MAX_INTEGRITY_WARNINGS}.
-        </p>
+        <p className="text-base leading-7 text-slate-700 dark:text-slate-200">{firstSentence(integrityWarningMessage)}</p>
+        {integrityWarningCount >= MAX_INTEGRITY_WARNINGS && (
+          <Alert type="danger" className="mt-4">The next rule break locks your coding screen until your teacher reviews it.</Alert>
+        )}
       </Modal>
 
       {assignment.status === 'started' && !isFullscreen && !finalized && (
         <div className="fixed inset-0 z-[40] flex items-center justify-center bg-slate-950/95 p-6" role="dialog" aria-modal="true" aria-labelledby="fullscreen-required-title">
           <div className="max-w-md space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6 text-center shadow-2xl">
-            <h2 id="fullscreen-required-title" className="text-xl font-bold text-white">Fullscreen required</h2>
+            <h2 id="fullscreen-required-title" className="text-xl font-bold text-white">Fullscreen Required</h2>
             <p className="text-sm leading-6 text-slate-300">Return to fullscreen to continue coding, or leave the attempt.</p>
+            {isSplitScreen && (
+              <p className="text-sm font-semibold leading-6 text-amber-200" role="alert">
+                Your browser window is split or smaller than the screen. Split screen is not allowed: maximize the window.
+              </p>
+            )}
             <div className="flex flex-wrap justify-center gap-3">
               <Button variant="secondary" onClick={exitAttempt}>Leave attempt</Button>
               <Button onClick={enterFullscreen}>Return to fullscreen</Button>
@@ -1842,10 +2174,10 @@ const AssessmentAttemptPage = () => {
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/95 p-6" role="alertdialog" aria-modal="true" aria-labelledby="cheating-flag-title">
           <div className="max-w-lg space-y-4 rounded-2xl border border-rose-800 bg-slate-900 p-6 text-center shadow-2xl">
             <ShieldAlert size={32} className="mx-auto text-rose-400" />
-            <h2 id="cheating-flag-title" className="text-xl font-bold text-white">Coding screen locked</h2>
-            <p className="text-sm leading-6 text-slate-300">
-              {getIntegrityLockDescription(assignment)}{' '}
-              This coding window is locked for faculty review.
+            <h2 id="cheating-flag-title" className="text-xl font-bold text-white">Coding Screen Locked</h2>
+            <p className="text-base leading-7 text-slate-300">{getIntegrityLockDescription(assignment)}</p>
+            <p className="text-base leading-7 text-slate-200">
+              Your code is saved. Ask your teacher to review the lock. This screen unlocks by itself as soon as they remove it.
             </p>
             {assignment.cheating_flag_reason === 'high_code_writing_speed' && (
               <p className="text-sm font-semibold text-rose-200">
@@ -1860,7 +2192,7 @@ const AssessmentAttemptPage = () => {
             {cheatingFlagSyncStatus === 'failed' && (
               <p className="text-xs text-amber-200">The flag could not be saved to the server. Contact faculty before leaving this screen.</p>
             )}
-            <Button variant="secondary" onClick={exitAttempt}>Leave attempt</Button>
+            <Button variant="secondary" onClick={exitAttempt}>Leave Assessment</Button>
           </div>
         </div>
       )}
@@ -1873,7 +2205,8 @@ const AssessmentAttemptPage = () => {
           return (
             <button key={question.id} type="button" onClick={() => selectQuestion(index)}
               aria-current={index === currentQuestionIndex ? 'step' : undefined}
-              className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition ${index === currentQuestionIndex ? 'bg-primary-600 text-white' : needsWork ? 'bg-rose-950 text-rose-200 hover:bg-rose-900' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}>
+              aria-label={`Question ${index + 1}: ${question.title}, ${needsWork ? 'needs attention' : done ? 'answered' : 'not answered'}`}
+              className={`inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition-colors duration-150 ${index === currentQuestionIndex ? 'bg-primary-600 text-white' : needsWork ? 'bg-rose-950 text-rose-200 hover:bg-rose-900' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}>
               {needsWork ? <AlertTriangle size={14} /> : done ? <Check size={14} /> : <span>Q{index + 1}</span>}
               <span className="hidden sm:inline">{question.title}</span>
             </button>
@@ -1883,7 +2216,7 @@ const AssessmentAttemptPage = () => {
       </nav>
 
       <div className={`shrink-0 border-b border-sky-900/60 bg-sky-950/30 px-4 py-2 text-xs text-sky-100 ${isMobileKeyboardOpen ? 'hidden' : ''}`} role="note">
-        C code runs in your browser. The server decides your final score, and results can rarely differ from local GCC.
+        Your code runs in this browser. Your final score is checked by the server.
       </div>
 
       {assignment.is_flagged_cheating && (
@@ -1911,11 +2244,21 @@ const AssessmentAttemptPage = () => {
         </div>
       )}
 
-      <main className={`grid min-w-0 flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:grid-rows-1 ${isMobileKeyboardOpen ? 'min-h-0' : ''}`}>
+      <main className={`relative grid min-w-0 flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:grid-rows-1 ${isMobileKeyboardOpen ? 'min-h-0' : ''}`}>
+        {assignment.status === 'started' && !finalized && !windowInFront && (
+          // Shield: the question and code are hidden while another window is in front.
+          <div className="absolute inset-0 z-[30] flex items-center justify-center bg-slate-950 p-6 text-center" role="status" data-testid="assessment-shield">
+            <div className="max-w-sm space-y-2">
+              <ShieldAlert size={28} className="mx-auto text-sky-300" />
+              <p className="text-base font-semibold text-white">Assessment hidden</p>
+              <p className="text-sm leading-6 text-slate-300">Click back into this window to continue. The question is hidden while another window is in front.</p>
+            </div>
+          </div>
+        )}
         <section className={`min-h-0 max-h-[42dvh] overflow-y-auto border-b border-slate-800 bg-slate-900 px-4 py-5 sm:px-6 lg:max-h-none lg:border-b-0 lg:border-r ${isMobileKeyboardOpen ? 'hidden' : ''}`}>
           <div className="mb-5 flex items-start justify-between gap-3">
             <div>
-              <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
+              <div className="mb-2 flex items-center gap-2 text-sm text-slate-400">
                 <FileText size={14} />Question {currentQuestionIndex + 1} of {questions.length}
               </div>
               <h2 className="break-words text-xl font-bold text-white sm:text-2xl">{currentQuestion.title}</h2>
@@ -1934,7 +2277,7 @@ const AssessmentAttemptPage = () => {
             <span className="capitalize">Difficulty: {currentQuestion.difficulty}</span>
             <span aria-hidden="true">·</span>
             <span>Language: C</span>
-            {currentSubmission && <Badge variant={currentSubmission.status === 'completed' && currentSubmission.verdict === 'accepted' ? 'success' : 'neutral'}>{formatVerdict(currentVerdict)}</Badge>}
+            {currentSubmission && <Badge variant={currentSubmission.status === 'completed' && currentSubmission.verdict === 'accepted' ? 'success' : currentSubmission.status === 'completed' ? 'danger' : 'info'}>{formatVerdict(currentVerdict)}</Badge>}
           </div>
         </section>
 
@@ -1946,7 +2289,11 @@ const AssessmentAttemptPage = () => {
                 <span className="h-2 w-2 rounded-full bg-emerald-400" />solution.c
               </div>
               <span className="text-xs text-slate-500">
-                {draftSaveStatus === 'saving' ? 'Saving…' : draftSaveStatus === 'error' ? 'Saved in this browser · sync failed' : 'Saved'} · C11
+                {draftSaveStatus === 'saving'
+                  ? 'Saving…'
+                  : draftSaveStatus === 'conflict'
+                    ? 'Not saved · changed in another window, reload'
+                    : draftSaveStatus === 'error' ? 'Saved on this device · will sync' : 'Saved'} · C11
               </span>
             </div>
             <div className={`min-h-48 min-w-0 flex-1 overflow-hidden rounded-xl border border-slate-800 lg:min-h-0 ${isMobileKeyboardOpen ? 'min-h-0' : ''}`}>
@@ -2038,11 +2385,11 @@ const AssessmentAttemptPage = () => {
                               </div>
                               <div className="grid gap-2 sm:grid-cols-2">
                                 <div>
-                                  <p className="mb-1 text-slate-500">Expected output</p>
+                                  <p className="mb-1 text-slate-400">Expected output</p>
                                   <pre className="overflow-x-auto whitespace-pre-wrap text-slate-400">{testCase.expected_output ?? '(not available)'}</pre>
                                 </div>
                                 <div>
-                                  <p className="mb-1 text-slate-500">Your output</p>
+                                  <p className="mb-1 text-slate-400">Your output</p>
                                   <pre className="overflow-x-auto whitespace-pre-wrap text-slate-200">{testCase.actual_output || '(no output)'}</pre>
                                 </div>
                               </div>
@@ -2069,7 +2416,7 @@ const AssessmentAttemptPage = () => {
           {currentRunResult && (
             <div className="border-t border-slate-800 bg-slate-900 px-4 py-3">
               <div className="mb-2 flex items-center justify-between gap-3">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-300">Sample run</h3>
+                <h3 className="text-xs font-bold capitalize text-slate-300">Sample run</h3>
                 <Badge variant={currentRunResult.verdict === 'accepted' ? 'success' : currentRunResult.error || currentRunResult.compilation_error || currentRunResult.verdict === 'failed' ? 'danger' : 'warning'}>
                   {formatVerdict(currentRunResult.verdict || (currentRunResult.error ? 'unavailable' : currentRunResult.status))}
                 </Badge>
@@ -2104,7 +2451,7 @@ const AssessmentAttemptPage = () => {
 
           <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-900 px-3 py-3 sm:px-4">
             <div className="flex items-center gap-2">
-              <Button variant="ghost" size="sm" disabled={!canEdit} onClick={resetCurrentCode}>Reset code</Button>
+              <Button variant="ghostDark" size="sm" disabled={!canEdit} onClick={resetCurrentCode}>Reset code</Button>
               <Button variant="secondary" size="sm" loading={running} disabled={!canEdit || running || currentQuestionSubmitting} onClick={handleRunCode}>
                 <Play size={14} />Run sample
               </Button>
@@ -2131,35 +2478,38 @@ const AssessmentAttemptPage = () => {
       <Modal
         isOpen={showSubmitConfirm}
         onClose={() => setShowSubmitConfirm(false)}
-        title="Finish this assessment?"
+        title="Submit Assessment"
+        headerExtra={deadlineAt ? <Badge variant={remainingSeconds <= 300 ? 'warning' : 'info'}>{remainingLabel} left</Badge> : null}
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setShowSubmitConfirm(false)}>Keep working</Button>
+            <Button variant="outline" onClick={() => setShowSubmitConfirm(false)}>Keep Working</Button>
             <Button variant="danger" loading={submitting} disabled={submitting || isExtensionBlocked} onClick={() => performFinalSubmit(false)}>Submit assessment</Button>
           </>
         )}
       >
-        <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
-          Submitting now will close the assessment. Questions without a saved submission will count as unanswered. Any saved question evaluations that are still running will finish and update your results afterward.
+        <p className="text-base leading-7 text-slate-700 dark:text-slate-200">
+          {unansweredCount === 0
+            ? (questions.length === 1 ? 'Your question has a submission.' : `All ${questions.length} questions have a submission.`)
+            : `${unansweredCount} of ${questions.length} question${questions.length === 1 ? '' : 's'} ${unansweredCount === 1 ? 'has' : 'have'} no submission and will count as unanswered.`}
         </p>
-        {deadlineAt && remainingSeconds <= 300 && <p className="mt-3 text-sm font-medium text-amber-700 dark:text-amber-300">Time remaining: {remainingLabel}</p>}
+        <p className="mt-3 text-sm text-slate-600 dark:text-slate-400">You cannot change your answers after submitting.</p>
       </Modal>
 
       <Modal
         isOpen={showExitConfirm}
         onClose={() => setShowExitConfirm(false)}
-        title="Leave the coding workspace?"
+        title="Leave Assessment"
         footer={(
           <>
-            <Button variant="secondary" onClick={() => setShowExitConfirm(false)}>Stay here</Button>
-            <Button variant="danger" onClick={exitAttempt}>Leave attempt</Button>
+            <Button variant="outline" onClick={() => setShowExitConfirm(false)}>Stay Here</Button>
+            <Button variant="danger" onClick={exitAttempt}>Leave Assessment</Button>
           </>
         )}
       >
         <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
           {assessment.is_timed === false
-            ? 'Your work is autosaved. You can leave and return later; the assessment has no completion timer.'
-            : 'The timer continues while you are away. Your work is autosaved, so you can return to finish before time expires.'}
+            ? 'Your code is saved. You can come back later; this assessment has no time limit.'
+            : 'Your code is saved, but the timer keeps running while you are away.'}
         </p>
       </Modal>
         </>
