@@ -59,6 +59,7 @@ export const config = {
         assignmentDetail: (id) => `/assessments/assignments/${id}/`,
         recordIntegrityEvent: (id) => `/assessments/assignments/${id}/integrity-event/`,
         clearCheatingFlag: (id) => `/assessments/assignments/${id}/clear-cheating-flag/`,
+        reopenAssignment: (id) => `/assessments/assignments/${id}/reopen/`,
         submitAssignment: (id) => `/assessments/assignments/${id}/submit/`,
         assignmentDrafts: (id) => `/assessments/assignments/${id}/drafts/`,
         retryNotification: (assignmentId, notificationId) => `/assessments/assignments/${assignmentId}/notifications/${notificationId}/retry/`,

@@ -26,6 +26,10 @@ const dateLabel = (value) => {
 const AssessmentDetailsPage = () => {
   const [assessment, setAssessment] = useState(null);
   const [assignments, setAssignments] = useState([]);
+  const [totalAssignments, setTotalAssignments] = useState(0);
+  const [assignmentPage, setAssignmentPage] = useState(1);
+  const [hasMoreAssignments, setHasMoreAssignments] = useState(false);
+  const [loadingMoreAssignments, setLoadingMoreAssignments] = useState(false);
   const [loading, setLoading] = useState(true);
   const [publishing, setPublishing] = useState(false);
   const [retryingNotificationId, setRetryingNotificationId] = useState(null);
@@ -39,13 +43,16 @@ const AssessmentDetailsPage = () => {
     try {
       const [assessmentResponse, assignmentResponse] = await Promise.all([
         api.get(endpoints.assessments.detail(id)),
-        api.get(endpoints.assessments.assignments(id)),
+        api.get(endpoints.assessments.assignments(id), { params: { page: 1, page_size: 20 } }),
       ]);
       const current = assessmentResponse.data?.assessment || assessmentResponse.data;
       setAssessment(current);
       setLoadError('');
       const assignmentData = assignmentResponse.data?.assignments || assignmentResponse.data?.results || [];
       setAssignments(Array.isArray(assignmentData) ? assignmentData : []);
+      setTotalAssignments(assignmentResponse.data?.total_assignments ?? assignmentData.length);
+      setAssignmentPage(1);
+      setHasMoreAssignments(Boolean(assignmentResponse.data?.next));
     } catch (error) {
       const message = error.response?.data?.detail || 'Failed to load assessment details.';
       setLoadError(message);
@@ -59,7 +66,7 @@ const AssessmentDetailsPage = () => {
     let active = true;
     Promise.all([
       api.get(endpoints.assessments.detail(id)),
-      api.get(endpoints.assessments.assignments(id)),
+      api.get(endpoints.assessments.assignments(id), { params: { page: 1, page_size: 20 } }),
     ])
       .then(([assessmentResponse, assignmentResponse]) => {
         if (!active) return;
@@ -67,6 +74,9 @@ const AssessmentDetailsPage = () => {
         setAssessment(current);
         const assignmentData = assignmentResponse.data?.assignments || assignmentResponse.data?.results || [];
         setAssignments(Array.isArray(assignmentData) ? assignmentData : []);
+        setTotalAssignments(assignmentResponse.data?.total_assignments ?? assignmentData.length);
+        setAssignmentPage(1);
+        setHasMoreAssignments(Boolean(assignmentResponse.data?.next));
         setLoadError('');
       })
       .catch((error) => {
@@ -84,6 +94,24 @@ const AssessmentDetailsPage = () => {
   const retryFetchAssessment = () => {
     setLoading(true);
     fetchAssessment();
+  };
+
+  const loadMoreAssignments = async () => {
+    const nextPage = assignmentPage + 1;
+    setLoadingMoreAssignments(true);
+    try {
+      const response = await api.get(endpoints.assessments.assignments(id), {
+        params: { page: nextPage, page_size: 20 },
+      });
+      const pageAssignments = response.data?.assignments || response.data?.results || [];
+      setAssignments((current) => [...current, ...(Array.isArray(pageAssignments) ? pageAssignments : [])]);
+      setAssignmentPage(nextPage);
+      setHasMoreAssignments(Boolean(response.data?.next));
+    } catch (error) {
+      addNotification(error.response?.data?.detail || 'Could not load more assigned students.', 'error');
+    } finally {
+      setLoadingMoreAssignments(false);
+    }
   };
 
   const handlePublish = async () => {
@@ -126,6 +154,25 @@ const AssessmentDetailsPage = () => {
       addNotification('Student coding lock removed and warning count reset to zero.', 'success');
     } catch (error) {
       addNotification(error.response?.data?.error || 'Could not remove the coding lock.', 'error');
+    } finally {
+      setUnlockingAssignmentId(null);
+    }
+  };
+
+  const reopenAssignment = async (assignmentId) => {
+    if (!window.confirm('Unlock this student’s assessment for up to 24 hours? Saved drafts and submissions will be kept. Timed assessments still use their configured time limit.')) return;
+    setUnlockingAssignmentId(assignmentId);
+    try {
+      const response = await api.post(endpoints.assessments.reopenAssignment(assignmentId));
+      const updatedAssignment = response.data?.assignment;
+      if (updatedAssignment) {
+        setAssignments((current) => current.map((item) => (
+          item.id === assignmentId ? { ...item, ...updatedAssignment } : item
+        )));
+      }
+      addNotification('Assessment unlocked for the student for up to 24 hours.', 'success');
+    } catch (error) {
+      addNotification(error.response?.data?.error || 'Could not unlock this assessment.', 'error');
     } finally {
       setUnlockingAssignmentId(null);
     }
@@ -235,7 +282,7 @@ const AssessmentDetailsPage = () => {
 
         <Card className="h-fit">
           <CardTitle>Assigned students</CardTitle>
-          <CardDescription>{assignments.length} student{assignments.length === 1 ? '' : 's'} assigned</CardDescription>
+          <CardDescription>{totalAssignments} student{totalAssignments === 1 ? '' : 's'} assigned</CardDescription>
           <div className="mt-4 max-h-[28rem] space-y-2 overflow-y-auto">
             {assignments.map((assignment) => {
               const notifications = assignment.email_notifications || [];
@@ -248,6 +295,18 @@ const AssessmentDetailsPage = () => {
                     <p className="mt-0.5 truncate text-xs text-slate-500">{assignment.student_email || assignment.student.email}</p>
                   )}
                   <div className="mt-2"><Badge variant={assignment.status === 'submitted' || assignment.status === 'graded' ? 'success' : 'neutral'}>{assignment.status || 'assigned'}</Badge></div>
+                  {(assignment.status === 'submitted' || assignment.status === 'graded') && (
+                    <Button
+                      className="mt-2"
+                      size="sm"
+                      variant="secondary"
+                      loading={unlockingAssignmentId === assignment.id}
+                      disabled={unlockingAssignmentId !== null && unlockingAssignmentId !== assignment.id}
+                      onClick={() => reopenAssignment(assignment.id)}
+                    >
+                      Unlock for up to 24 hours
+                    </Button>
+                  )}
                   {assignment.is_flagged_cheating && (
                     <div className="mt-2 rounded-lg border border-rose-900/40 bg-rose-50 p-2 text-xs text-rose-800 dark:bg-rose-950/30 dark:text-rose-200">
                       <p className="font-semibold"><ShieldAlert size={14} className="mr-1 inline" />Cheating review flag</p>
@@ -309,6 +368,17 @@ const AssessmentDetailsPage = () => {
               </div>
             )}
           </div>
+          {hasMoreAssignments && (
+            <Button
+              className="mt-3 w-full"
+              size="sm"
+              variant="outline"
+              loading={loadingMoreAssignments}
+              onClick={loadMoreAssignments}
+            >
+              Load more students
+            </Button>
+          )}
           <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
             <p className="text-xs text-slate-500">Submission review and grading will be connected in Module 8.</p>
           </div>

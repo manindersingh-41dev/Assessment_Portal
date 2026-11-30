@@ -207,7 +207,7 @@ const AssessmentDetailsPage = () => {
   };
 
   const reopenAssignment = async (assignmentId) => {
-    if (!window.confirm('Unlock this student’s assessment for 24 hours? Their saved drafts and submissions will be kept.')) return;
+    if (!window.confirm('Unlock this student’s assessment for up to 24 hours? Saved drafts and submissions will be kept. Timed assessments still use their configured time limit.')) return;
     setUnlockingAssignmentId(assignmentId);
     try {
       const response = await api.post(endpoints.assessments.reopenAssignment(assignmentId));
@@ -217,7 +217,7 @@ const AssessmentDetailsPage = () => {
           item.id === assignmentId ? { ...item, ...updatedAssignment } : item
         )));
       }
-      addNotification('Assessment unlocked for the student for 24 hours.', 'success');
+      addNotification('Assessment unlocked for the student for up to 24 hours.', 'success');
     } catch (error) {
       addNotification(error.response?.data?.error || 'Could not reopen this assessment.', 'error');
     } finally {
@@ -399,7 +399,7 @@ const AssessmentDetailsPage = () => {
                         disabled={unlockingAssignmentId !== null && unlockingAssignmentId !== assignment.id}
                         onClick={() => reopenAssignment(assignment.id)}
                       >
-                        Unlock for 24 Hours
+                        Unlock for up to 24 Hours
                       </Button>
                     )}
                     {assignment.is_flagged_cheating && (

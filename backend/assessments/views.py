@@ -881,47 +881,48 @@ class AssessmentAssignmentViewSet(viewsets.ReadOnlyModelViewSet):
 
     @action(detail=True, methods=['post'], url_path='reopen')
     def reopen(self, request, pk=None):
-        """Reopen a submitted assignment so the student can continue it."""
+        """Unlock a submitted assignment for up to 24 hours of further work."""
         if request.user.role != 'faculty' or not request.user.is_faculty_approved:
             return Response(
                 {'error': 'Only approved faculty can reopen an assessment.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        assignment = self.get_object()
-        if assignment.assessment.created_by_id != request.user.id:
-            return Response(
-                {'error': 'You can only reopen assignments for your assessments.'},
-                status=status.HTTP_403_FORBIDDEN,
+        with transaction.atomic():
+            visible_assignment = self.get_object()
+            assignment = AssessmentAssignment.objects.select_for_update().get(
+                pk=visible_assignment.pk
             )
-        now = timezone.now()
-        if assignment.assessment.end_time <= now:
-            return Response(
-                {'error': 'The assessment window is closed. Reopen the assessment window to make it available to all students.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if assignment.status not in [
-            AssessmentAssignment.Status.SUBMITTED,
-            AssessmentAssignment.Status.GRADED,
-        ]:
-            return Response(
-                {'error': 'Only submitted assignments can be reopened.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            if assignment.assessment.created_by_id != request.user.id:
+                return Response(
+                    {'error': 'You can only reopen assignments for your assessments.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            if assignment.status not in [
+                AssessmentAssignment.Status.SUBMITTED,
+                AssessmentAssignment.Status.GRADED,
+            ]:
+                return Response(
+                    {'error': 'Only submitted assignments can be reopened.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-        assignment.status = AssessmentAssignment.Status.STARTED
-        assignment.started_at = now
-        assignment.submitted_at = None
-        assignment.due_at = assignment.assessment.end_time
-        assignment.save(update_fields=[
-            'status',
-            'started_at',
-            'submitted_at',
-            'due_at',
-            'updated_at',
-        ])
+            now = timezone.now()
+            reopened_until = now + timedelta(hours=24)
+            assignment.status = AssessmentAssignment.Status.STARTED
+            assignment.started_at = now
+            assignment.submitted_at = None
+            assignment.due_at = reopened_until
+            assignment.save(update_fields=[
+                'status',
+                'started_at',
+                'submitted_at',
+                'due_at',
+                'updated_at',
+            ])
         return Response({
-            'message': 'Assessment reopened for the student.',
+            'message': 'Assessment unlocked for the student for up to 24 hours.',
+            'reopened_until': reopened_until,
             'assignment': AssessmentAssignmentSerializer(
                 assignment,
                 context={'request': request},
@@ -1014,6 +1015,11 @@ class AssessmentAssignmentViewSet(viewsets.ReadOnlyModelViewSet):
         if assignment.status != AssessmentAssignment.Status.STARTED:
             return Response(
                 {'error': 'Drafts can only be saved while the assessment is in progress.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not assignment.can_start():
+            return Response(
+                {'error': 'The assessment deadline has passed.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if assignment.is_flagged_cheating:
@@ -1123,6 +1129,17 @@ class AssessmentAssignmentViewSet(viewsets.ReadOnlyModelViewSet):
                 return Response(
                     {'error': 'Assignment must be in STARTED status to submit'},
                     status=status.HTTP_400_BAD_REQUEST
+                )
+
+            deadline = assignment.effective_deadline()
+            submission_grace = timedelta(seconds=30)
+            if (
+                not assignment.started_at
+                or (deadline is not None and timezone.now() > deadline + submission_grace)
+            ):
+                return Response(
+                    {'error': 'The assessment deadline has passed.'},
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
 
             if assignment.is_flagged_cheating:

@@ -151,13 +151,12 @@ const getQuestionLinks = (assessment) => {
 };
 
 const effectiveDeadline = (assessment, assignment) => {
-  const deadlines = [parseIndiaDateTime(assessment.end_time)];
+  const deadlines = [parseIndiaDateTime(assignment.due_at || assessment.end_time)];
   if (assessment.is_timed !== false) {
     deadlines.push(
       parseIndiaDateTime(assignment.started_at) + Number(assessment.duration_minutes || 0) * 60_000,
     );
   }
-  if (assignment.due_at) deadlines.push(parseIndiaDateTime(assignment.due_at));
   const validDeadlines = deadlines.filter(Number.isFinite);
   return validDeadlines.length ? Math.min(...validDeadlines) : Infinity;
 };

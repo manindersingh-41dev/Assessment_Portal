@@ -116,10 +116,8 @@ class AssessmentAssignment(UUIDModel, TimeStampedModel, CreatedByModel):
         return f"{self.student.email} <- {self.assessment.title}"
 
     def effective_deadline(self):
-        """Return the earliest scheduled, personal, or timed-attempt deadline."""
-        deadlines = [self.assessment.end_time]
-        if self.due_at:
-            deadlines.append(self.due_at)
+        """Return the personal deadline (or assessment end) and timed-attempt limit."""
+        deadlines = [self.due_at or self.assessment.end_time]
         if self.started_at and self.assessment.is_timed:
             deadlines.append(
                 self.started_at + timedelta(minutes=self.assessment.duration_minutes)
