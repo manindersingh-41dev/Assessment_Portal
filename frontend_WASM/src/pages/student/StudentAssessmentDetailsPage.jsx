@@ -117,10 +117,8 @@ const StudentAssessmentDetailsPage = () => {
   const start = parseIndiaDateTime(assessment.start_time);
   const isSubmitted = completedAssignmentStates.includes(assignment?.status);
   const isUpcoming = Number.isFinite(start) && now < start;
-  const deadlines = [assessment.end_time, assignment?.due_at]
-    .map(parseIndiaDateTime)
-    .filter(Number.isFinite);
-  const isPastEnd = deadlines.length > 0 && now > Math.min(...deadlines);
+  const deadline = parseIndiaDateTime(assignment?.due_at || assessment.end_time);
+  const isPastEnd = Number.isFinite(deadline) && now > deadline;
   const isActive = !isSubmitted && !isUpcoming && !isPastEnd;
   const status = isSubmitted || isPastEnd ? 'Completed' : isUpcoming ? 'Upcoming' : 'Active';
   const statusVariant = status === 'Active' ? 'success' : status === 'Upcoming' ? 'info' : 'neutral';

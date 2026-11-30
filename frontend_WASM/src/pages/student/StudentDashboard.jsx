@@ -28,10 +28,8 @@ const assessmentCategory = (assessment, now) => {
   if (['submitted', 'graded', 'expired'].includes(assignmentStatus)) return 'completed';
   const start = parseIndiaDateTime(assessment.start_time);
   if (Number.isFinite(start) && now < start) return 'upcoming';
-  const deadlines = [assessment.end_time, assessment.assignment?.due_at]
-    .map(parseIndiaDateTime)
-    .filter(Number.isFinite);
-  if (deadlines.length && now > Math.min(...deadlines)) return 'completed';
+  const deadline = parseIndiaDateTime(assessment.assignment?.due_at || assessment.end_time);
+  if (Number.isFinite(deadline) && now > deadline) return 'completed';
   return 'active';
 };
 
@@ -74,7 +72,7 @@ const AssessmentCard = ({ assessment, category, onOpen }) => {
         </div>
         <div className="flex items-start justify-between gap-3 text-xs text-slate-500">
           <span className="inline-flex items-center gap-2"><CalendarClock size={15} />{category === 'upcoming' ? 'Starts' : 'Ends'}</span>
-          <span className="text-right">{dateLabel(category === 'upcoming' ? assessment.start_time : assessment.end_time)}</span>
+          <span className="text-right">{dateLabel(category === 'upcoming' ? assessment.start_time : assessment.assignment?.due_at || assessment.end_time)}</span>
         </div>
       </div>
       <Button className="mt-auto" variant={category === 'active' ? 'primary' : 'secondary'} fullWidth onClick={onOpen}>
