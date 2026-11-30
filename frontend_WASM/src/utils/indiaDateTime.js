@@ -28,18 +28,20 @@ export const formatIndiaDateTime = (value) => {
 };
 
 /**
- * The moment a student's attempt closes: the earliest of the assessment end
- * time, the student's own deadline, and (for timed assessments that were
- * started) start time + time limit. Infinity when nothing applies.
+ * The moment a student's attempt closes: the earliest of the closing time
+ * (the student's own deadline if set, otherwise the assessment end time) and,
+ * for timed assessments that were started, start time + time limit.
+ * Infinity when nothing applies.
  */
 export const attemptDeadline = (assessment, assignment) => {
-  const deadlines = [parseIndiaDateTime(assessment?.end_time)];
+  // A student's own deadline (set when faculty unlock an attempt) replaces
+  // the assessment end time for that student.
+  const deadlines = [parseIndiaDateTime(assignment?.due_at || assessment?.end_time)];
   if (assessment?.is_timed !== false && assignment?.started_at) {
     deadlines.push(
       parseIndiaDateTime(assignment.started_at) + Number(assessment.duration_minutes || 0) * 60_000,
     );
   }
-  if (assignment?.due_at) deadlines.push(parseIndiaDateTime(assignment.due_at));
   const validDeadlines = deadlines.filter(Number.isFinite);
   return validDeadlines.length ? Math.min(...validDeadlines) : Infinity;
 };

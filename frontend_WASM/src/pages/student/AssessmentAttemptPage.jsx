@@ -130,6 +130,25 @@ const isSelectableTarget = (node) => {
   const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
   return Boolean(element?.closest?.('.monaco-editor, textarea, input, [contenteditable="true"]'));
 };
+const SCREEN_SIZE_TOLERANCE_PX = 2;
+
+const readScreenGeometry = () => ({
+  viewportWidth: Math.round(window.innerWidth),
+  viewportHeight: Math.round(window.innerHeight),
+  screenWidth: Math.round(window.screen.width),
+  screenHeight: Math.round(window.screen.height),
+  devicePixelRatio: Number((window.devicePixelRatio || 1).toFixed(2)),
+});
+
+const screenGeometryChanged = (baseline, current, ignoreViewport = false) => (
+  Math.abs(baseline.screenWidth - current.screenWidth) > SCREEN_SIZE_TOLERANCE_PX
+  || Math.abs(baseline.screenHeight - current.screenHeight) > SCREEN_SIZE_TOLERANCE_PX
+  || Math.abs(baseline.devicePixelRatio - current.devicePixelRatio) > 0.02
+  || (!ignoreViewport && (
+    Math.abs(baseline.viewportWidth - current.viewportWidth) > SCREEN_SIZE_TOLERANCE_PX
+    || Math.abs(baseline.viewportHeight - current.viewportHeight) > SCREEN_SIZE_TOLERANCE_PX
+  ))
+);
 
 const createSpeedBreachEventId = () => {
   if (window.crypto?.randomUUID) return window.crypto.randomUUID();
@@ -356,6 +375,7 @@ const AssessmentAttemptPage = () => {
   const [integrityWarningCount, setIntegrityWarningCount] = useState(0);
   const [integrityWarningMessage, setIntegrityWarningMessage] = useState('');
   const [showIntegrityWarning, setShowIntegrityWarning] = useState(false);
+  const [screenSizeLock, setScreenSizeLock] = useState(null);
   const [detectedExtensions, setDetectedExtensions] = useState([]);
   // Shield: the question is hidden whenever the window is not in front.
   const [windowInFront, setWindowInFront] = useState(true);
@@ -371,6 +391,8 @@ const AssessmentAttemptPage = () => {
   const draftRevisionsRef = useRef(new Map());
   const draftConflictNotifiedRef = useRef(false);
   const lastObservedFullscreenRef = useRef(null);
+  const screenGeometryBaselineRef = useRef(null);
+  const screenSizeLockRef = useRef(null);
   const reportPageIntegrityEventRef = useRef(null);
   const reportExtensionRef = useRef(null);
   const intentionalExitRef = useRef(false);
@@ -505,6 +527,7 @@ const AssessmentAttemptPage = () => {
   const canEdit = isFullscreen
     && assignment?.status === 'started'
     && !assignment?.is_flagged_cheating
+    && !screenSizeLock
     && !isExtensionBlocked
     && !finalized
     && (assessment?.is_timed === false || remainingSeconds > 0);
@@ -809,6 +832,9 @@ const AssessmentAttemptPage = () => {
       setIntegrityWarningMessage('');
       setShowIntegrityWarning(false);
       lastObservedFullscreenRef.current = null;
+      screenGeometryBaselineRef.current = null;
+      screenSizeLockRef.current = null;
+      setScreenSizeLock(null);
       intentionalExitRef.current = false;
       // Opening the coding window moves focus around (page load, fullscreen
       // prompt); that settling time is never a rule break.
@@ -1265,6 +1291,28 @@ const AssessmentAttemptPage = () => {
       setIsFullscreen(fullscreen);
       const previousFullscreen = lastObservedFullscreenRef.current;
       lastObservedFullscreenRef.current = fullscreen;
+      if (fullscreen) {
+        const currentGeometry = readScreenGeometry();
+        if (!screenGeometryBaselineRef.current) {
+          screenGeometryBaselineRef.current = currentGeometry;
+        } else if (assignment?.status === 'started' && !finalized) {
+          const baseline = screenGeometryBaselineRef.current;
+          const keyboardVisible = window.innerWidth < 1024
+            && window.visualViewport
+            && window.innerHeight - window.visualViewport.height > 120;
+          if (screenGeometryChanged(baseline, currentGeometry, Boolean(keyboardVisible))) {
+            if (!screenSizeLockRef.current) {
+              const lock = { baseline, observed: currentGeometry };
+              screenSizeLockRef.current = lock;
+              setScreenSizeLock(lock);
+              void flushDrafts();
+            }
+          } else if (screenSizeLockRef.current) {
+            screenSizeLockRef.current = null;
+            setScreenSizeLock(null);
+          }
+        }
+      }
       // Entering or leaving fullscreen (Esc) briefly moves focus; both are
       // allowed, so ignore focus changes for a few seconds after either.
       if (previousFullscreen !== fullscreen) {
@@ -1363,6 +1411,7 @@ const AssessmentAttemptPage = () => {
       selection.removeAllRanges();
     };
     const onFullscreenChange = () => { void syncFullscreen(); };
+    const onWindowResize = () => { void syncFullscreen(); };
     const notifyPasteBlocked = () => {
       const now = Date.now();
       if (now - lastPasteNoticeAtRef.current < 1_500) return;
@@ -1419,6 +1468,7 @@ const AssessmentAttemptPage = () => {
     document.addEventListener('drop', onClipboard, true);
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('fullscreenchange', onFullscreenChange);
+    window.addEventListener('resize', onWindowResize);
     void syncFullscreen();
     const fullscreenPoll = assignment?.status === 'started' && !finalized
       ? window.setInterval(syncFullscreen, 750)
@@ -1439,6 +1489,7 @@ const AssessmentAttemptPage = () => {
       document.removeEventListener('drop', onClipboard, true);
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
+      window.removeEventListener('resize', onWindowResize);
       if (pendingWindowBlurTimerRef.current !== null) {
         window.clearTimeout(pendingWindowBlurTimerRef.current);
         pendingWindowBlurTimerRef.current = null;
@@ -1685,7 +1736,7 @@ const AssessmentAttemptPage = () => {
   const updateCode = (questionId, nextCode, measureSpeed = true, inputMetadata = null) => {
     // Returning false tells the editor the change was rejected, so it puts the
     // accepted code back on screen (what you see is always what is saved).
-    if (detectedExtensionsRef.current.length > 0) return false;
+    if (detectedExtensionsRef.current.length > 0 || screenSizeLockRef.current) return false;
     if (measureSpeed && assignment?.status === 'started' && !inputMetadata?.isTrusted) return false;
     const previousCode = codeRef.current[questionId] ?? '';
     if (
@@ -1873,12 +1924,18 @@ const AssessmentAttemptPage = () => {
   };
 
   const requestAttemptFullscreen = useCallback(async () => {
+    const rememberFullscreenGeometry = () => {
+      if (!screenGeometryBaselineRef.current) {
+        screenGeometryBaselineRef.current = readScreenGeometry();
+      }
+    };
     const tauriWindow = getTauriWindow();
     if (tauriWindow) {
       if (!await tauriWindow.isFullscreen()) await tauriWindow.setFullscreen(true);
       const fullscreen = await tauriWindow.isFullscreen();
       setIsFullscreen(fullscreen);
       lastObservedFullscreenRef.current = fullscreen;
+      if (fullscreen) rememberFullscreenGeometry();
       return fullscreen;
     }
 
@@ -1891,6 +1948,7 @@ const AssessmentAttemptPage = () => {
     const fullscreen = document.fullscreenElement === attemptRootRef.current;
     setIsFullscreen(fullscreen);
     lastObservedFullscreenRef.current = fullscreen;
+    if (fullscreen) rememberFullscreenGeometry();
     return fullscreen;
   }, []);
 
@@ -2031,6 +2089,24 @@ const AssessmentAttemptPage = () => {
             </p>
             <p className="text-xs leading-5 text-slate-400">
               This page checks for browser extension scripts and selected writing and AI assistants. Some extensions run in isolated browser contexts and cannot be detected by a web page.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {screenSizeLock && assignment.status === 'started' && isFullscreen && !finalized && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/95 p-6" role="alertdialog" aria-modal="true" aria-labelledby="screen-size-lock-title">
+          <div className="max-w-lg space-y-4 rounded-2xl border border-amber-800 bg-slate-900 p-6 text-center shadow-2xl">
+            <ShieldAlert size={32} className="mx-auto text-amber-300" />
+            <h2 id="screen-size-lock-title" className="text-xl font-bold text-white">Coding paused: screen size changed</h2>
+            <p className="text-sm leading-6 text-slate-300">
+              The display resolution or fullscreen window dimensions changed during the assessment. Coding, running, and submitting are paused.
+            </p>
+            <p className="text-xs leading-5 text-slate-400">
+              Display: {screenSizeLock.baseline.screenWidth} × {screenSizeLock.baseline.screenHeight} px originally; {screenSizeLock.observed.screenWidth} × {screenSizeLock.observed.screenHeight} px detected. Fullscreen window: {screenSizeLock.baseline.viewportWidth} × {screenSizeLock.baseline.viewportHeight} px originally; {screenSizeLock.observed.viewportWidth} × {screenSizeLock.observed.viewportHeight} px detected.
+            </p>
+            <p className="text-sm leading-6 text-slate-300">
+              Restore the original display and fullscreen window dimensions to resume. Your work is saved and coding unlocks automatically when they match again.
             </p>
           </div>
         </div>

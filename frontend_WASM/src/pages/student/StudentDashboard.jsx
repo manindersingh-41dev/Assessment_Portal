@@ -103,7 +103,7 @@ const AssessmentCard = ({ assessment, category, onOpen }) => {
           {assessment.is_timed === false ? 'None' : `${assessment.duration_minutes} min`}
         </DetailRow>
         <DetailRow icon={CalendarClock} label={category === 'upcoming' ? 'Starts' : 'Ends'}>
-          {dateLabel(category === 'upcoming' ? assessment.start_time : assessment.end_time)}
+          {dateLabel(category === 'upcoming' ? assessment.start_time : assessment.assignment?.due_at || assessment.end_time)}
         </DetailRow>
       </dl>
       <Button className="mt-auto" variant={category === 'active' ? 'primary' : 'outline'} fullWidth onClick={onOpen}>
