@@ -131,6 +131,9 @@ const isSelectableTarget = (node) => {
   return Boolean(element?.closest?.('.monaco-editor, textarea, input, [contenteditable="true"]'));
 };
 const SCREEN_SIZE_TOLERANCE_PX = 2;
+// The browser keeps resizing the page for a moment after fullscreen starts,
+// so the size is only measured once it has stayed the same this long.
+const FULLSCREEN_SETTLE_MS = 1_500;
 
 const readScreenGeometry = () => ({
   viewportWidth: Math.round(window.innerWidth),
@@ -392,6 +395,8 @@ const AssessmentAttemptPage = () => {
   const draftConflictNotifiedRef = useRef(false);
   const lastObservedFullscreenRef = useRef(null);
   const screenGeometryBaselineRef = useRef(null);
+  const screenGeometryCandidateRef = useRef(null);
+  const fullscreenEnteredAtRef = useRef(0);
   const screenSizeLockRef = useRef(null);
   const reportPageIntegrityEventRef = useRef(null);
   const reportExtensionRef = useRef(null);
@@ -833,6 +838,8 @@ const AssessmentAttemptPage = () => {
       setShowIntegrityWarning(false);
       lastObservedFullscreenRef.current = null;
       screenGeometryBaselineRef.current = null;
+      screenGeometryCandidateRef.current = null;
+      fullscreenEnteredAtRef.current = 0;
       screenSizeLockRef.current = null;
       setScreenSizeLock(null);
       intentionalExitRef.current = false;
@@ -1291,10 +1298,20 @@ const AssessmentAttemptPage = () => {
       setIsFullscreen(fullscreen);
       const previousFullscreen = lastObservedFullscreenRef.current;
       lastObservedFullscreenRef.current = fullscreen;
-      if (fullscreen) {
+      if (fullscreen && previousFullscreen !== true) fullscreenEnteredAtRef.current = Date.now();
+      const fullscreenSettled = Date.now() - fullscreenEnteredAtRef.current >= FULLSCREEN_SETTLE_MS;
+      if (fullscreen && fullscreenSettled) {
         const currentGeometry = readScreenGeometry();
         if (!screenGeometryBaselineRef.current) {
-          screenGeometryBaselineRef.current = currentGeometry;
+          // Remember the fullscreen size only after it has stopped changing
+          // (two readings at least FULLSCREEN_SETTLE_MS apart that match).
+          const candidate = screenGeometryCandidateRef.current;
+          if (!candidate || screenGeometryChanged(candidate.geometry, currentGeometry)) {
+            screenGeometryCandidateRef.current = { geometry: currentGeometry, at: Date.now() };
+          } else if (Date.now() - candidate.at >= FULLSCREEN_SETTLE_MS) {
+            screenGeometryBaselineRef.current = candidate.geometry;
+            screenGeometryCandidateRef.current = null;
+          }
         } else if (assignment?.status === 'started' && !finalized) {
           const baseline = screenGeometryBaselineRef.current;
           const keyboardVisible = window.innerWidth < 1024
@@ -1924,18 +1941,17 @@ const AssessmentAttemptPage = () => {
   };
 
   const requestAttemptFullscreen = useCallback(async () => {
-    const rememberFullscreenGeometry = () => {
-      if (!screenGeometryBaselineRef.current) {
-        screenGeometryBaselineRef.current = readScreenGeometry();
-      }
+    // The size is measured later, once fullscreen has settled (see syncFullscreen).
+    const markFullscreenEntered = () => {
+      if (lastObservedFullscreenRef.current !== true) fullscreenEnteredAtRef.current = Date.now();
     };
     const tauriWindow = getTauriWindow();
     if (tauriWindow) {
       if (!await tauriWindow.isFullscreen()) await tauriWindow.setFullscreen(true);
       const fullscreen = await tauriWindow.isFullscreen();
+      if (fullscreen) markFullscreenEntered();
       setIsFullscreen(fullscreen);
       lastObservedFullscreenRef.current = fullscreen;
-      if (fullscreen) rememberFullscreenGeometry();
       return fullscreen;
     }
 
@@ -1946,9 +1962,9 @@ const AssessmentAttemptPage = () => {
       await attemptRootRef.current.requestFullscreen();
     }
     const fullscreen = document.fullscreenElement === attemptRootRef.current;
+    if (fullscreen) markFullscreenEntered();
     setIsFullscreen(fullscreen);
     lastObservedFullscreenRef.current = fullscreen;
-    if (fullscreen) rememberFullscreenGeometry();
     return fullscreen;
   }, []);
 
