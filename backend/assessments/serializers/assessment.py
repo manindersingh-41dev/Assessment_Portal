@@ -1,7 +1,6 @@
 """Serializers for assessment management and student assignments."""
 
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -264,18 +263,17 @@ class AssessmentCreateUpdateSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         questions = validated_data.pop("questions", None)
         was_published = instance.is_published
-        previous_end_time = instance.end_time
+        end_time_was_provided = "end_time" in validated_data
         assessment = super().update(instance, validated_data)
-        # Assignments created by older versions may have copied the assessment
-        # end time into due_at. Keep those deadlines in sync when faculty extend
-        # the shared window, while leaving genuinely personal deadlines alone.
-        if assessment.end_time > previous_end_time:
+        # The end time on an assessment edit is the shared student deadline.
+        # Older assignments may contain a stale due_at from a previous window,
+        # so synchronize every assignment instead of matching only the prior end.
+        if end_time_was_provided:
             now = timezone.now()
-            affected_assignments = assessment.assignments.filter(
-                Q(due_at__isnull=True) | Q(due_at=previous_end_time)
-            )
+            assignments = assessment.assignments.all()
+            assignments.update(due_at=assessment.end_time, updated_at=now)
             if assessment.end_time > now:
-                affected_assignments.filter(
+                assignments.filter(
                     status=AssessmentAssignment.Status.EXPIRED,
                     started_at__isnull=True,
                 ).update(
@@ -283,7 +281,7 @@ class AssessmentCreateUpdateSerializer(serializers.ModelSerializer):
                     submitted_at=None,
                     updated_at=now,
                 )
-                affected_assignments.filter(
+                assignments.filter(
                     status=AssessmentAssignment.Status.EXPIRED,
                     started_at__isnull=False,
                 ).update(
@@ -292,10 +290,6 @@ class AssessmentCreateUpdateSerializer(serializers.ModelSerializer):
                     submitted_at=None,
                     updated_at=now,
                 )
-            assessment.assignments.filter(due_at=previous_end_time).update(
-                due_at=assessment.end_time,
-                updated_at=now,
-            )
         if assessment.is_published and assessment.published_at is None:
             assessment.published_at = timezone.now()
             assessment.save(update_fields=["published_at", "updated_at"])
