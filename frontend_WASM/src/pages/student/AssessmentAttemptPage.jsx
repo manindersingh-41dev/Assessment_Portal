@@ -42,6 +42,10 @@ const MAX_INTEGRITY_WARNINGS = 2;
 const EXIT_EVENT_SUPPRESSION_MS = 3_000;
 const SCREENSHOT_COOLDOWN_MS = 2_000;
 const INTEGRITY_REPORT_RETRY_DELAYS_MS = [1_000, 2_000];
+// Switching tab or window after leaving fullscreen with Esc is allowed (no
+// warning). A switch that itself ends fullscreen (Alt+Tab, Ctrl+Tab from the
+// exam) still counts: the student must have been out of fullscreen this long.
+const LEFT_FULLSCREEN_BEFORE_SWITCH_MS = 1_000;
 // These events count even outside fullscreen (leaving fullscreen itself is allowed).
 const EVENTS_COUNTED_OUTSIDE_FULLSCREEN = new Set([
   'tab_hidden',
@@ -394,6 +398,7 @@ const AssessmentAttemptPage = () => {
   const draftRevisionsRef = useRef(new Map());
   const draftConflictNotifiedRef = useRef(false);
   const lastObservedFullscreenRef = useRef(null);
+  const outsideFullscreenSinceRef = useRef(null);
   const screenGeometryBaselineRef = useRef(null);
   const screenGeometryCandidateRef = useRef(null);
   const fullscreenEnteredAtRef = useRef(0);
@@ -837,6 +842,7 @@ const AssessmentAttemptPage = () => {
       setIntegrityWarningMessage('');
       setShowIntegrityWarning(false);
       lastObservedFullscreenRef.current = null;
+      outsideFullscreenSinceRef.current = null;
       screenGeometryBaselineRef.current = null;
       screenGeometryCandidateRef.current = null;
       fullscreenEnteredAtRef.current = 0;
@@ -1298,6 +1304,8 @@ const AssessmentAttemptPage = () => {
       setIsFullscreen(fullscreen);
       const previousFullscreen = lastObservedFullscreenRef.current;
       lastObservedFullscreenRef.current = fullscreen;
+      if (fullscreen) outsideFullscreenSinceRef.current = null;
+      else if (previousFullscreen !== false) outsideFullscreenSinceRef.current = Date.now();
       if (fullscreen && previousFullscreen !== true) fullscreenEnteredAtRef.current = Date.now();
       const fullscreenSettled = Date.now() - fullscreenEnteredAtRef.current >= FULLSCREEN_SETTLE_MS;
       if (fullscreen && fullscreenSettled) {
@@ -1344,6 +1352,14 @@ const AssessmentAttemptPage = () => {
       }
       return fullscreen;
     };
+    // True when the student had already left fullscreen (Esc) a moment
+    // before this tab/window switch, so the switch is allowed.
+    const switchedAfterLeavingFullscreen = () => (
+      (getTauriWindow() || document.fullscreenElement !== attemptRootRef.current)
+      && lastObservedFullscreenRef.current === false
+      && outsideFullscreenSinceRef.current !== null
+      && Date.now() - outsideFullscreenSinceRef.current >= LEFT_FULLSCREEN_BEFORE_SWITCH_MS
+    );
     const onVisibilityChange = async () => {
       if (document.visibilityState !== 'hidden') {
         if (reloadAfterExtensionSettingsRef.current && detectedExtensionsRef.current.length > 0) {
@@ -1356,6 +1372,7 @@ const AssessmentAttemptPage = () => {
         return;
       }
       if (finalized) return;
+      const allowedSwitch = switchedAfterLeavingFullscreen();
       if (pendingWindowBlurTimerRef.current !== null) {
         window.clearTimeout(pendingWindowBlurTimerRef.current);
         pendingWindowBlurTimerRef.current = null;
@@ -1367,8 +1384,8 @@ const AssessmentAttemptPage = () => {
       });
       await syncFullscreen();
       // Reloading (or closing) the page is allowed and never counts as a tab switch.
-      // Leaving fullscreen is allowed, so a tab switch counts in or out of fullscreen.
-      if (!extensionLockActive && !pageUnloadingRef.current) {
+      // After leaving fullscreen with Esc, switching tabs is allowed too.
+      if (!extensionLockActive && !pageUnloadingRef.current && !allowedSwitch) {
         reportPageIntegrityEventRef.current?.('tab_hidden');
       }
     };
@@ -1377,6 +1394,7 @@ const AssessmentAttemptPage = () => {
         document.visibilityState === 'hidden'
         || detectedExtensionsRef.current.length > 0
         || pageUnloadingRef.current
+        || switchedAfterLeavingFullscreen()
       ) return;
       if (pendingWindowBlurTimerRef.current !== null) {
         window.clearTimeout(pendingWindowBlurTimerRef.current);
@@ -2153,7 +2171,7 @@ const AssessmentAttemptPage = () => {
                 <div className="text-base text-slate-300">
                   <p className="text-sm font-semibold text-slate-400">Each of these gives a warning</p>
                   <ul className="mt-2 grid gap-x-6 gap-y-2 sm:grid-cols-2">
-                    {['Leaving the tab or window', 'Split screen (clicking the other side)', 'Viewing page source (Ctrl+U)', 'Screenshot keys', 'Typing over 85 words a minute', 'Browser extensions'].map((rule) => (
+                    {['Leaving the tab or window in fullscreen', 'Split screen (clicking the other side)', 'Viewing page source (Ctrl+U)', 'Screenshot keys', 'Typing over 85 words a minute', 'Browser extensions'].map((rule) => (
                       <li key={rule} className="flex items-start gap-2">
                         <AlertTriangle size={16} className="mt-1 shrink-0 text-amber-300" aria-hidden="true" />
                         <span>{rule}</span>
